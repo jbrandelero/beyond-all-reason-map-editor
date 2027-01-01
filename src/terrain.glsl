@@ -37,3 +37,12 @@ float relief(vec4 b, vec2 p) {
     float dune = 0.5 + 0.5 * sin(p.x * 0.10 + p.y * 0.16 + fbm(p / 60.0, 2) * 9.0);
     return dot(b, vec4(1.2 * n2, 2.2 * n2, 3.0 * rid, 0.35 * dune + 0.4 * n2));
 }
+vec2 vein(vec2 p, float d) {
+    if (d > 64.0) return vec2(0.0);
+    float edge = d + (fbm(p / 15.0 + vec2(3.0, 0.0), 3) - 0.5) * 52.0;
+    float r = 1.0 - abs(2.0 * fbm(p / vec2(12.0, 7.0) + vec2(20.0, 0.0), 3) - 1.0) * 1.9;
+    return vec2(1.0 - smoothstep(27.0, 33.0, edge), clamp(r, 0.0, 1.0));
+}
+vec3 metal(float k, float r) {
+    return mix(vec3(0.25, 0.27, 0.31), vec3(0.74, 0.77, 0.83), smoothstep(0.05, 0.85, r)) * (0.45 + 0.55 * k);
+}

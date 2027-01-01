@@ -56,6 +56,37 @@ impl Val {
             _ => &Val::Nil,
         }
     }
+    pub fn has(&self, k: &str) -> bool {
+        matches!(self, Val::Table(t) if t.iter().any(|e| e.0.eq_ignore_ascii_case(k)))
+    }
+    /// Sets an entry, keeping the way its name is written.
+    pub fn set(&mut self, k: &str, v: Val) {
+        if let Val::Table(t) = self {
+            match t.iter_mut().find(|e| e.0.eq_ignore_ascii_case(k)) {
+                Some(e) => e.1 = v,
+                None => t.push((k.into(), v)),
+            }
+        }
+    }
+    /// The table under this name, made if it is missing.
+    pub fn sub(&mut self, k: &str) -> &mut Val {
+        if !matches!(self, Val::Table(_)) {
+            *self = Val::Table(vec![]);
+        }
+        if !matches!(self.get(k), Val::Table(_)) {
+            self.set(k, Val::Table(vec![]));
+        }
+        let Val::Table(t) = self else { unreachable!() };
+        &mut t.iter_mut().find(|e| e.0.eq_ignore_ascii_case(k)).unwrap().1
+    }
+    /// Every text inside.
+    pub fn strings(&self, out: &mut Vec<String>) {
+        match self {
+            Val::Str(s) => out.push(s.clone()),
+            Val::Table(t) => t.iter().for_each(|e| e.1.strings(out)),
+            _ => {}
+        }
+    }
     pub fn num(&self) -> Option<f32> {
         match self {
             Val::Num(n) => Some(*n as f32),

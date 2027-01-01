@@ -87,6 +87,10 @@ pub fn dds(rgba: Vec<u8>, w: usize, h: usize) -> Vec<u8> {
     o
 }
 
+fn hash(b: &[u8]) -> u128 {
+    b.iter().fold(0x6c62272e07bb014262b821756295c58d, |h, v| (h ^ *v as u128).wrapping_mul(0x0000000001000000000000000000013b))
+}
+
 /// Writes the .smt and returns (number of tiles, tile index of every 4x4 square block).
 pub fn write_smt(doc: &Doc, baker: &Baker, out: &mut (impl Write + io::Seek), progress: &(dyn Fn(f32) + Sync)) -> io::Result<(usize, Vec<i32>)> {
     let (tw, th) = (doc.mx() / 4, doc.mz() / 4);
@@ -100,10 +104,18 @@ pub fn write_smt(doc: &Doc, baker: &Baker, out: &mut (impl Write + io::Seek), pr
         let row: Vec<(u128, Vec<u8>)> = (0..tw)
             .into_par_iter()
             .map(|tx| {
+                let old = doc.assets.tiles.as_ref();
+                // compressing again would only lose detail where nothing changed
+                if let Some(b) = old.filter(|_| baker.untouched(tx * 4, ty * 4)).and_then(|t| t.raw(ty * tw + tx)) {
+                    return (hash(b), b.to_vec());
+                }
+                let old = old.and_then(|t| t.pixels(ty * tw + tx));
                 let mut px = Vec::with_capacity(4096);
                 for y in 0..32 {
                     for x in 0..32 {
-                        let c = baker.color(vec2((tx * 32 + x) as f32 + 0.5, (ty * 32 + y) as f32 + 0.5)) * 255.0 + 0.5;
+                        let p = vec2((tx * 32 + x) as f32 + 0.5, (ty * 32 + y) as f32 + 0.5);
+                        let base = old.as_ref().map(|t| { let k = (y * 32 + x) * 4; glam::vec3(t[k] as f32, t[k + 1] as f32, t[k + 2] as f32) / 255.0 });
+                        let c = baker.color_on(p, base) * 255.0 + 0.5;
                         px.extend([c.x as u8, c.y as u8, c.z as u8, 255]);
                     }
                 }
@@ -117,8 +129,7 @@ pub fn write_smt(doc: &Doc, baker: &Baker, out: &mut (impl Write + io::Seek), pr
                         w /= 2;
                     }
                 }
-                let hash = b.iter().fold(0x6c62272e07bb014262b821756295c58du128, |h, v| (h ^ *v as u128).wrapping_mul(0x0000000001000000000000000000013b));
-                (hash, b)
+                (hash(&b), b)
             })
             .collect();
         for (h, b) in row {
@@ -312,19 +323,38 @@ pub fn read(smf: &[u8], smt: impl Fn(&str) -> Option<Vec<u8>>, range: (Option<f3
         }
     }
     if complete {
-        let idx = r.s(at, 4 * mx * mz / 16)?;
+        let index = r.s(at, 4 * mx * mz / 16)?.as_chunks::<4>().0.iter().map(|b| i32::from_le_bytes(*b)).collect();
+        doc.assets.set_tiles(Tiles { data: tiles, index }, mx, mz);
+        let l = &mut doc.meta.look;
+        (l.topolines, l.shade, l.marks) = (0.0, 0.0, 0.0);
+        doc.meta.spots.iter_mut().for_each(|s| s.drawn = true);
+    }
+    Ok(doc)
+}
+
+impl Tiles {
+    /// One tile of the texture as it is stored: compressed, with its mipmaps.
+    fn raw(&self, i: usize) -> Option<&[u8]> {
+        let at = usize::try_from(*self.index.get(i)?).ok()? * TILE_BYTES;
+        self.data.get(at..at + TILE_BYTES)
+    }
+    /// The 32x32 pixels of tile `i`.
+    fn pixels(&self, i: usize) -> Option<Vec<u8>> {
+        let mut t = vec![0u8; 4096];
+        Format::Bc1.decompress(&self.raw(i)?[..512], 32, 32, &mut t);
+        Some(t)
+    }
+    fn picture(&self, mx: usize, mz: usize) -> Option<RgbImage> {
         // full size up to 16x16, the first mipmap above that, to keep memory in check
         let (px, off) = if mx.max(mz) <= 1024 { (32usize, 0usize) } else { (16, 512) };
-        let (tw, th) = (mx / 4, mz / 4);
-        let (w, h) = (tw * px, th * px);
+        let tw = mx / 4;
+        let (w, h) = (tw * px, mz / 4 * px);
         let mut buf = vec![0u8; w * h * 3];
         buf.par_chunks_mut(w * px * 3).enumerate().for_each(|(ty, band)| {
             let mut t = vec![0u8; px * px * 4];
             for tx in 0..tw {
-                let k = (ty * tw + tx) * 4;
-                let i = i32::from_le_bytes(idx[k..k + 4].try_into().unwrap()).max(0) as usize * TILE_BYTES + off;
-                let Some(b) = tiles.get(i..i + Format::Bc1.compressed_size(px, px)) else { continue };
-                Format::Bc1.decompress(b, px, px, &mut t);
+                let Some(b) = self.raw(ty * tw + tx) else { continue };
+                Format::Bc1.decompress(&b[off..off + Format::Bc1.compressed_size(px, px)], px, px, &mut t);
                 for y in 0..px {
                     for x in 0..px {
                         let (o, s) = ((y * w + tx * px + x) * 3, (y * px + x) * 4);
@@ -333,12 +363,54 @@ pub fn read(smf: &[u8], smt: impl Fn(&str) -> Option<Vec<u8>>, range: (Option<f3
                 }
             }
         });
-        doc.assets.diffuse = RgbImage::from_raw(w as u32, h as u32, buf).map(std::sync::Arc::new);
-        doc.meta.look.topolines = 0.0;
-        doc.meta.look.shade = 0.0;
-        doc.meta.look.marks = 0.0;
+        RgbImage::from_raw(w as u32, h as u32, buf)
     }
-    Ok(doc)
+}
+
+impl Assets {
+    /// Uses the texture of another map, for a map of `mx` by `mz` squares.
+    pub fn set_tiles(&mut self, t: Tiles, mx: usize, mz: usize) {
+        self.diffuse = t.picture(mx, mz).map(std::sync::Arc::new);
+        self.tiles = Some(std::sync::Arc::new(t));
+    }
+}
+
+/// Reads a .dds as the engine does: turned upside down. Knows DXT1, 3 and 5 and plain colours.
+pub fn read_dds(b: &[u8]) -> Option<image::RgbaImage> {
+    let int = |at: usize| b.get(at..at + 4).map(|v| u32::from_le_bytes(v.try_into().unwrap()));
+    if !b.starts_with(b"DDS ") {
+        return None;
+    }
+    let (h, w, kind) = (int(12)? as usize, int(16)? as usize, int(80)?);
+    if w == 0 || h == 0 || w > 16384 || h > 16384 {
+        return None;
+    }
+    let body = b.get(128..)?;
+    let mut o = vec![0u8; w * h * 4];
+    if kind & 4 != 0 {
+        let f = match &b[84..88] { b"DXT1" => Format::Bc1, b"DXT2" | b"DXT3" => Format::Bc2, b"DXT4" | b"DXT5" => Format::Bc3, _ => return None };
+        let row = w.div_ceil(4) * f.block_size();
+        let body = body.get(..f.compressed_size(w, h))?;
+        o.par_chunks_mut(w * 16).zip(body.par_chunks(row)).for_each(|(o, b)| f.decompress(b, w, o.len() / 4 / w, o));
+    } else {
+        let n = int(88)? as usize / 8;
+        let masks = [int(92)?, int(96)?, int(100)?, if kind & 1 != 0 { int(104)? } else { 0 }];
+        if !(1..=4).contains(&n) || body.len() < w * h * n {
+            return None;
+        }
+        for (o, p) in o.chunks_exact_mut(4).zip(body.chunks_exact(n)) {
+            let v = p.iter().rev().fold(0u32, |v, b| v << 8 | *b as u32);
+            for k in 0..4 {
+                let m = masks[k];
+                o[k] = match m {
+                    0 if k == 3 => 255,
+                    0 => o[0], // a single channel is a grey picture
+                    _ => (((v & m) >> m.trailing_zeros()) as u64 * 255 / (m >> m.trailing_zeros()) as u64) as u8,
+                };
+            }
+        }
+    }
+    image::RgbaImage::from_raw(w as u32, h as u32, o).map(|i| image::imageops::flip_vertical(&i))
 }
 
 /// Groups touching metal cells into spots.
@@ -369,7 +441,7 @@ pub fn find_spots(m: &[u8], w: usize, max_metal: f32) -> Vec<Spot> {
         }
         // a whole-map metal field is not a list of spots
         if n < 400 {
-            out.push(Spot { p: at / sum * 16.0, value: (sum * max_metal * 0.001 * 100.0).round() / 100.0 });
+            out.push(Spot { p: at / sum * 16.0, value: (sum * max_metal * 0.001 * 100.0).round() / 100.0, drawn: false });
         }
     }
     out

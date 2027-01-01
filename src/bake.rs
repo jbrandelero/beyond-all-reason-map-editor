@@ -12,6 +12,8 @@ pub struct Baker<'a> {
     sun: Vec3,
     layers: [[Vec3; 2]; 4],
     /// Squares close to a metal spot or vent, so that the others skip the search.
+    /// Metal spots to paint.
+    spots: Vec<Vec2>,
     near: Vec<bool>,
 }
 
@@ -56,16 +58,50 @@ pub fn blend(w: [f32; 4], d: [f32; 4]) -> [f32; 4] {
     c.map(|v| v / t)
 }
 
+/// Metal spots that the ground texture does not show yet.
+pub fn bare_spots(doc: &Doc) -> Vec<Vec2> {
+    doc.meta.spots.iter().filter(|s| !s.drawn || doc.assets.diffuse.is_none()).map(|s| s.p).collect()
+}
+
+/// Exposed metal at `d` elmos from its spot: how much of it shows, and its relief, 0..1.
+#[inline]
+fn vein(p: Vec2, d: f32) -> (f32, f32) {
+    if d > 64.0 {
+        return (0.0, 0.0);
+    }
+    let edge = d + (fbm(p.x / 15.0 + 3.0, p.y / 15.0, 3) - 0.5) * 52.0;
+    let r = 1.0 - (2.0 * fbm(p.x / 12.0 + 20.0, p.y / 7.0, 3) - 1.0).abs() * 1.9;
+    (1.0 - smooth(27.0, 33.0, edge), r.clamp(0.0, 1.0))
+}
+
+/// Colour of exposed metal: bright ridges, dark cracks and a dark rim.
+#[inline]
+fn metal(k: f32, r: f32) -> Vec3 {
+    vec3(0.25, 0.27, 0.31).lerp(vec3(0.74, 0.77, 0.83), smooth(0.05, 0.85, r)) * (0.45 + 0.55 * k)
+}
+
+/// Painted shine: 0 is dull, 1 leaves the ground as it is, 2 is wet.
+#[inline]
+fn shine(c: [f32; 4], g: f32) -> [f32; 4] {
+    if g <= 1.0 {
+        return [c[0] * g, c[1] * g, c[2] * g, c[3]];
+    }
+    let k = (g - 1.0).min(1.0);
+    std::array::from_fn(|i| c[i] + ([0.8, 0.8, 0.8, 0.9][i] - c[i]).max(0.0) * k)
+}
+
 impl<'a> Baker<'a> {
     pub fn new(doc: &'a Doc) -> Self {
         let (mx, mz) = (doc.mx(), doc.mz());
         let weights = (0..mx * mz).into_par_iter().map(|i| doc.weights_at(i % mx, i / mx)).collect();
         let mut near = vec![false; mx * mz];
-        for p in doc.meta.spots.iter().map(|s| s.p).chain(doc.meta.geos.iter().copied()) {
-            let (x0, z0, x1, z1) = crate::terrain::cells(p, 72.0, SQ, mx, mz);
+        let spots = bare_spots(doc);
+        let stains = if doc.meta.look.marks > 0.0 { doc.meta.geos.clone() } else { vec![] };
+        for p in spots.iter().copied().chain(stains) {
+            let (x0, z0, x1, z1) = crate::terrain::cells(p, 80.0, SQ, mx, mz);
             (z0..z1).for_each(|z| near[z * mx + x0..z * mx + x1].fill(true));
         }
-        Baker { near, doc, weights, sun: doc.meta.env.sun_dir(), layers: std::array::from_fn(|i| [rgb(doc.meta.look.layers[i].color), rgb(doc.meta.look.layers[i].alt)]) }
+        Baker { spots, near, doc, weights, sun: doc.meta.env.sun_dir(), layers: std::array::from_fn(|i| [rgb(doc.meta.look.layers[i].color), rgb(doc.meta.look.layers[i].alt)]) }
     }
     pub fn weights(&self, p: Vec2) -> [f32; 4] {
         let (w, h) = (self.doc.mx(), self.doc.mz());
@@ -79,6 +115,25 @@ impl<'a> Baker<'a> {
     }
     /// Colour of one texel, 0..1, at an elmo position.
     pub fn color(&self, p: Vec2) -> Vec3 {
+        self.color_on(p, None)
+    }
+    /// Does the block of 4x4 squares at (x, z) look exactly like the imported texture?
+    pub fn untouched(&self, x: usize, z: usize) -> bool {
+        let (l, w) = (&self.doc.meta.look, self.doc.mx());
+        l.topolines <= 0.0 && l.shade <= 0.0 && (z..z + 4).all(|z| (x..x + 4).all(|x| !self.near[z * w + x] && self.doc.paint[z * w + x] == [0; 4]))
+    }
+    /// How far the exposed metal covers this place, and its relief there.
+    fn vein(&self, p: Vec2) -> (f32, f32) {
+        let cell = (p / SQ).clamp(Vec2::ZERO, vec2(self.doc.mx() as f32 - 1.0, self.doc.mz() as f32 - 1.0));
+        if !self.near[cell.y as usize * self.doc.mx() + cell.x as usize] {
+            return (0.0, 0.0);
+        }
+        let d = self.spots.iter().map(|s| s.distance_squared(p)).fold(f32::MAX, f32::min).sqrt();
+        let (m, r) = vein(p, d);
+        (m * self.doc.meta.look.veins.clamp(0.0, 1.0), r)
+    }
+    /// The same over the pixel `base` of an imported texture, if it is known exactly.
+    pub fn color_on(&self, p: Vec2, base: Option<Vec3>) -> Vec3 {
         let l = &self.doc.meta.look;
         let w = self.weights(p);
         let d = material_height(p);
@@ -100,16 +155,18 @@ impl<'a> Baker<'a> {
             let cell = (p / SQ).min(vec2(self.doc.mx() as f32 - 1.0, self.doc.mz() as f32 - 1.0));
             let pt = self.doc.paint[cell.y as usize * self.doc.mx() + cell.x as usize];
             let k = pt.iter().map(|v| *v as f32).sum::<f32>() / 255.0;
-            c = image_at(img, p / s).lerp(c, k.min(1.0));
+            c = base.unwrap_or_else(|| image_at(img, p / s)).lerp(c, k.min(1.0));
         }
         let cell = (p / SQ).min(vec2(self.doc.mx() as f32 - 1.0, self.doc.mz() as f32 - 1.0)).max(Vec2::ZERO);
         if self.near[cell.y as usize * self.doc.mx() + cell.x as usize] {
             let m = &self.doc.meta;
             let wob = (fbm(p.x / 11.0, p.y / 11.0, 3) - 0.5) * 34.0;
-            for s in &m.spots {
-                let k = 1.0 - smooth(18.0, 46.0, s.p.distance(p) + wob);
-                c = c.lerp(vec3(0.30, 0.24, 0.20) * (0.7 + 0.6 * d[1]), k * 0.55 * l.marks);
+            for s in &self.spots {
+                let k = 1.0 - smooth(24.0, 58.0, s.distance(p) + wob);
+                c = c.lerp(vec3(0.30, 0.24, 0.20) * (0.7 + 0.6 * d[1]), k * 0.6 * l.marks);
             }
+            let (k, r) = self.vein(p);
+            c = c.lerp(metal(k, r), k);
             for g in &m.geos {
                 let k = 1.0 - smooth(14.0, 58.0, g.distance(p) + wob * 1.6);
                 c = c.lerp(vec3(0.10, 0.08, 0.07), k * 0.85 * l.marks);
@@ -131,9 +188,11 @@ impl<'a> Baker<'a> {
         c.clamp(Vec3::ZERO, Vec3::ONE)
     }
     /// Micro relief in elmos, used for the normal map.
-    fn relief(b: [f32; 4], p: Vec2) -> f32 {
+    fn relief(&self, b: [f32; 4], p: Vec2) -> f32 {
         let d = coarse_height(p);
-        b[0] * d[0] * 1.2 + b[1] * d[1] * 2.2 + b[2] * d[2] * 3.0 + b[3] * d[3]
+        let r = b[0] * d[0] * 1.2 + b[1] * d[1] * 2.2 + b[2] * d[2] * 3.0 + b[3] * d[3];
+        let (k, v) = self.vein(p);
+        r + (3.0 + 5.0 * v - r) * k
     }
     /// A full picture of the map at any resolution.
     pub fn picture(&self, w: usize, h: usize, lit: bool) -> RgbImage {
@@ -168,20 +227,40 @@ impl<'a> Baker<'a> {
         let e = (s.x / w as f32).max(1.0);
         self.rgba(w, h, |p| {
             let w = self.weights(p);
-            let (a, b, c) = (Self::relief(w, p), Self::relief(w, p + vec2(e, 0.0)), Self::relief(w, p + vec2(0.0, e)));
+            let (a, b, c) = (self.relief(w, p), self.relief(w, p + vec2(e, 0.0)), self.relief(w, p + vec2(0.0, e)));
             let n = vec3((a - b) / e, (a - c) / e, 1.0).normalize() * 0.5 + 0.5;
             [n.x, n.y, n.z, 0.85]
         })
     }
-    pub fn specular_map(&self, w: usize, h: usize) -> Vec<u8> {
+    /// Colour and sharpness of the shine. `old` is the map that an opened map came with.
+    pub fn specular_map(&self, w: usize, h: usize, old: Option<&image::RgbaImage>) -> Vec<u8> {
+        let size = self.doc.size();
         self.rgba(w, h, |p| {
-            let d = material_height(p);
-            let b = blend(self.weights(p), d);
-            let s = 0.03 * b[0] + 0.05 * b[1] + 0.12 * b[2] + 0.05 * b[3];
-            let c = self.color(p).lerp(Vec3::ONE, 0.5) * s * (0.6 + 0.8 * d[2]);
-            // the engine takes alpha * 16 as the exponent; low ones cover whole slopes in white
-            [c.x, c.y, c.z, 0.5 + 0.25 * b[2]]
+            let (k, r) = self.vein(p);
+            let c = if let Some(o) = old {
+                let q = (p / size * vec2(o.width() as f32, o.height() as f32)).as_uvec2();
+                o.get_pixel(q.x.min(o.width() - 1), q.y.min(o.height() - 1)).0.map(|v| v as f32 / 255.0)
+            } else if self.doc.meta.origin.is_some() {
+                [0.0, 0.0, 0.0, 0.5]
+            } else {
+                let d = material_height(p);
+                let b = blend(self.weights(p), d);
+                let s = 0.03 * b[0] + 0.05 * b[1] + 0.12 * b[2] + 0.05 * b[3];
+                let c = self.color(p).lerp(Vec3::ONE, 0.5) * s * (0.6 + 0.8 * d[2]);
+                // the engine takes alpha * 16 as the exponent; low ones cover whole slopes in white
+                [c.x, c.y, c.z, 0.5 + 0.25 * b[2]]
+            };
+            shine(std::array::from_fn(|i| c[i] + ([0.55, 0.57, 0.62, 0.7][i] * (0.5 + 0.5 * r) - c[i]) * k), self.gloss(p))
         })
+    }
+    /// Painted shine, 1 where the ground keeps its own.
+    fn gloss(&self, p: Vec2) -> f32 {
+        let (w, h) = (self.doc.mx() / 2, self.doc.mz() / 2);
+        let q = (p / 16.0 - 0.5).clamp(Vec2::ZERO, vec2(w as f32 - 1.0, h as f32 - 1.0));
+        let (x, y) = ((q.x as usize).min(w - 2), (q.y as usize).min(h - 2));
+        let (u, v) = (q.x - x as f32, q.y - y as f32);
+        let at = |x: usize, y: usize| self.doc.gloss[y * w + x] as f32;
+        ((at(x, y) * (1.0 - u) + at(x + 1, y) * u) * (1.0 - v) + (at(x, y + 1) * (1.0 - u) + at(x + 1, y + 1) * u) * v) / 128.0
     }
     pub fn splat_map(&self, w: usize, h: usize) -> Vec<u8> {
         self.rgba(w, h, |p| blend(self.weights(p), material_height(p)))

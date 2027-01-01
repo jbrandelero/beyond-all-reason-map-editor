@@ -15,6 +15,9 @@ pub struct Spot {
     pub p: Vec2,
     /// Metal per second that a tier 1 extractor earns here.
     pub value: f32,
+    /// Came with a map whose texture already shows it, so nothing is painted under it.
+    #[serde(default)]
+    pub drawn: bool,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
@@ -88,6 +91,14 @@ pub struct Look {
     /// How strongly metal spots and vents stain the ground.
     #[serde(default = "one")]
     pub marks: f32,
+    /// How clearly the exposed metal shows under metal spots. Negative in projects from before
+    /// it existed, until they are opened.
+    #[serde(default = "unset")]
+    pub veins: f32,
+}
+
+fn unset() -> f32 {
+    -1.0
 }
 
 fn one() -> f32 {
@@ -184,6 +195,7 @@ pub fn look_preset(i: usize) -> (Look, Env) {
         rock_from: 48.0,
         shore: 14.0,
         marks: 1.0,
+        veins: 1.0,
     };
     let d = Env::default();
     let env = match i {
@@ -217,6 +229,24 @@ pub struct Meta {
     pub look: Look,
     pub env: Env,
     pub extractor_radius: f32,
+    /// The map this one was opened from, until its texture is replaced.
+    #[serde(default)]
+    pub origin: Option<Box<Origin>>,
+}
+
+/// What an opened .sd7 said, so that a copy of it stays true to everything that was not edited.
+#[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
+pub struct Origin {
+    /// Its mapinfo.lua.
+    pub info: String,
+    /// The settings as they were read, without the placed items.
+    pub meta: Meta,
+    /// Fingerprint of the grass as it was read.
+    pub grass: u64,
+}
+
+pub fn fingerprint(v: &[u8]) -> u64 {
+    v.iter().fold(0xcbf29ce484222325, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3))
 }
 
 #[derive(Clone)]
@@ -230,6 +260,8 @@ pub struct Doc {
     pub types: Vec<u8>,
     /// (mapx/4) * (mapz/4) grass density.
     pub grass: Vec<u8>,
+    /// (mapx/2) * (mapz/2) painted shine: 128 is the ground's own, 0 is dull, 255 is wet.
+    pub gloss: Vec<u8>,
     pub assets: Assets,
 }
 
@@ -238,9 +270,18 @@ pub struct Doc {
 pub struct Assets {
     /// Finished map texture of any size, stretched over the map.
     pub diffuse: Option<Arc<RgbImage>>,
+    /// The compressed tiles that `diffuse` was read from, to write them back untouched.
+    pub tiles: Option<Arc<Tiles>>,
     /// Tiling pictures that replace the built-in material of a layer.
     pub layers: [Option<Arc<RgbImage>>; 4],
     pub pack: Arc<Pack>,
+}
+
+/// The ground texture of an opened map, as its .smt files hold it.
+pub struct Tiles {
+    pub data: Vec<u8>,
+    /// Tile of every 4x4 square block.
+    pub index: Vec<i32>,
 }
 
 /// Files that travel inside the map: models, textures and definitions.
@@ -286,11 +327,13 @@ impl Doc {
                 look,
                 env,
                 extractor_radius: 90.0,
+                origin: None,
             },
             h: vec![60.0; (mx + 1) * (mz + 1)],
             paint: vec![[0; 4]; mx * mz],
             types: vec![0; mx * mz / 4],
             grass: vec![0; mx * mz / 16],
+            gloss: vec![128; mx * mz / 4],
             assets: Assets::default(),
         }
     }
@@ -409,6 +452,7 @@ impl Doc {
         let (mx, smx) = (d.mx(), self.mx());
         near(&mut d.paint, mx, &self.paint, smx, 8.0, &back);
         near(&mut d.types, mx / 2, &self.types, smx / 2, 16.0, &back);
+        near(&mut d.gloss, mx / 2, &self.gloss, smx / 2, 16.0, &back);
         near(&mut d.grass, mx / 4, &self.grass, smx / 4, 32.0, &back);
         let m = &mut d.meta;
         m.spots.iter_mut().for_each(|s| s.p = fwd(s.p));
@@ -423,9 +467,11 @@ impl Doc {
         m.starts.retain(|s| ok(s.p));
         m.boxes.retain(|b| (b.max - b.min).min_element() > 64.0);
         d.assets = self.assets.clone();
+        d.assets.tiles = None;
         if !stretch {
             // a finished texture no longer lines up once the map is cropped
             d.assets.diffuse = None;
+            d.meta.origin = None;
         }
         d
     }

@@ -33,7 +33,7 @@ void main() {
 const TERRAIN_FS: &str = r#"
 in vec3 v_pos;
 in float v_wall;
-uniform sampler2D u_slope, u_weight, u_aux, u_diffuse;
+uniform sampler2D u_slope, u_weight, u_aux, u_diffuse, u_near; // near: distance to metal and vents, painted shine
 uniform mediump sampler2DArray u_tiles, u_detail;
 uniform vec4 u_dscale, u_dmult;
 uniform vec3 u_maps;   // exported: normal map, specular map, detail normals
@@ -45,7 +45,7 @@ uniform vec4 u_look;   // variation, topolines, topo step, shade
 uniform vec4 u_liquid; // on, level, opacity, lava
 uniform vec4 u_show;   // pathing, types, grass, contour
 uniform vec4 u_show2;  // metal, imported texture, grid, reach only
-uniform vec2 u_fog;
+uniform vec2 u_fog, u_marks; // stains, metal veins
 out vec4 o;
 #INCLUDE
 void main() {
@@ -67,6 +67,15 @@ void main() {
         c += b[i] * m;
     }
     if (u_show2.y > 0.5) c = mix(texture(u_diffuse, uv).rgb, c, keep);
+    vec4 near = texture(u_near, uv);
+    vec2 away = near.xy * 96.0, v = vein(p, away.x);
+    v.x *= u_marks.y;
+    if (min(away.x, away.y) < 80.0) {
+        float wob = (fbm(p / 11.0, 3) - 0.5) * 34.0;
+        c = mix(c, vec3(0.30, 0.24, 0.20) * (0.7 + 0.6 * d.y), (1.0 - smoothstep(24.0, 58.0, away.x + wob)) * 0.6 * u_marks.x);
+        c = mix(c, metal(v.x, v.y), v.x);
+        c = mix(c, vec3(0.10, 0.08, 0.07), (1.0 - smoothstep(14.0, 58.0, away.y + wob * 1.6)) * 0.85 * u_marks.x);
+    }
     float g = length(sl);
     if (u_look.y > 0.0) {
         float q = (v_pos.y + (big - 0.5) * 10.0) / u_look.z;
@@ -99,7 +108,13 @@ void main() {
     vec3 look = c;
     if (u_maps.x > 0.5 && px < 14.0) {
         float e = max(1.5, px), r = relief(b, p);
-        vec3 m = normalize(vec3((r - relief(b, p + vec2(e, 0.0))) / e, (r - relief(b, p + vec2(0.0, e))) / e, 1.0));
+        float rx = relief(b, p + vec2(e, 0.0)), rz = relief(b, p + vec2(0.0, e));
+        if (v.x > 0.0) {
+            r = mix(r, 3.0 + 5.0 * v.y, v.x);
+            rx = mix(rx, 3.0 + 5.0 * vein(p + vec2(e, 0.0), away.x).y, v.x);
+            rz = mix(rz, 3.0 + 5.0 * vein(p + vec2(0.0, e), away.x).y, v.x);
+        }
+        vec3 m = normalize(vec3((r - rx) / e, (r - rz) / e, 1.0));
         n = normalize(mix(n, stn * m, 0.85 * (1.0 - smoothstep(7.0, 14.0, px))));
     }
     float bright = 0.0;
@@ -112,10 +127,14 @@ void main() {
     }
     vec3 light = (u_ambient + u_suncol * 0.85 * clamp(dot(n, u_sun), 0.0, 1.0)) * 0.8235;
     c = (c + bright) * light;
-    if (u_maps.y > 0.5) {
+    float gloss = near.z * 255.0 / 128.0;
+    if (u_maps.y > 0.5 || gloss > 1.02) {
         vec3 h = normalize(u_sun + normalize(u_eye - v_pos));
-        float gloss = dot(b, vec4(0.03, 0.05, 0.12, 0.05)) * (0.6 + 0.8 * d.z);
-        c += mix(look, vec3(1.0), 0.5) * gloss * pow(clamp(dot(h, n), 0.001, 1.0), (0.5 + 0.25 * b.z) * 16.0);
+        vec4 s = vec4(0.0, 0.0, 0.0, 0.5);
+        if (u_maps.y > 0.5) s = vec4(mix(look, vec3(1.0), 0.5) * dot(b, vec4(0.03, 0.05, 0.12, 0.05)) * (0.6 + 0.8 * d.z), 0.5 + 0.25 * b.z);
+        s = mix(s, vec4(0.55, 0.57, 0.62, 0.7) * (0.5 + 0.5 * v.y), v.x);
+        if (gloss <= 1.0) s.rgb *= gloss; else s += max(vec4(0.8, 0.8, 0.8, 0.9) - s, 0.0) * min(gloss - 1.0, 1.0);
+        c += s.rgb * u_suncol * 0.55 * pow(clamp(dot(h, n), 0.001, 1.0), s.a * 16.0);
     }
     c = mix(max(c, 0.0), look, flatten_);
     if (u_liquid.x > 0.5 && v_pos.y < u_liquid.y) {
@@ -264,7 +283,7 @@ pub struct Renderer {
     sky: glow::Program,
     grids: Vec<(Gpu, usize)>,
     quad: Gpu,
-    tex: [glow::Texture; 7],
+    tex: [glow::Texture; 8],
     dims: (usize, usize),
     kinds: HashMap<String, Kind>,
     has_diffuse: bool,
@@ -344,7 +363,7 @@ impl Renderer {
     pub fn new(gl: &glow::Context) -> Result<Self, String> {
         unsafe {
             let grids = [64usize, 32, 16, 8].iter().map(|n| { let (v, i) = grid(*n); (upload(gl, &v, &i), CHUNK / n) }).collect();
-            let tex: [glow::Texture; 7] = std::array::from_fn(|_| gl.create_texture().unwrap());
+            let tex: [glow::Texture; 8] = std::array::from_fn(|_| gl.create_texture().unwrap());
             Self::details(gl, tex[6]);
             let quad = upload(gl, &[0., 0., 0., 1., 0., 0., 0., 1., 0., 1., 1., 0.], &[0, 2, 1, 1, 2, 3]);
             Ok(Renderer {
@@ -451,6 +470,26 @@ impl Renderer {
             })
             .collect();
         unsafe { Self::image(gl, self.tex[3], glow::RGBA8, w, h, glow::RGBA, glow::UNSIGNED_BYTE, false, Some(bytes(&px))) }
+        self.sync_near(gl, doc);
+    }
+
+    /// Distance to the metal spots and vents, and the painted shine.
+    pub fn sync_near(&mut self, gl: &glow::Context, doc: &Doc) {
+        let (w, h) = (doc.mx() / 2, doc.mz() / 2);
+        let mut px: Vec<[u8; 4]> = doc.gloss.iter().map(|g| [255, 255, *g, 0]).collect();
+        for (k, list) in [crate::bake::bare_spots(doc), doc.meta.geos.clone()].iter().enumerate() {
+            for p in list {
+                let (x0, z0, x1, z1) = crate::terrain::cells(*p, 96.0, 16.0, w, h);
+                for z in z0..z1 {
+                    for x in x0..x1 {
+                        let d = ((vec2(x as f32, z as f32) + 0.5) * 16.0).distance(*p) / 96.0 * 255.0;
+                        let o = &mut px[z * w + x][k];
+                        *o = (*o).min(d as u8);
+                    }
+                }
+            }
+        }
+        unsafe { Self::image(gl, self.tex[7], glow::RGBA8, w, h, glow::RGBA, glow::UNSIGNED_BYTE, true, Some(bytes(&px))) }
     }
 
     pub fn sync_assets(&mut self, gl: &glow::Context, doc: &Doc) {
@@ -585,9 +624,9 @@ impl Renderer {
             let p = self.terrain;
             gl.use_program(Some(p));
             mvp(p);
-            for (i, n) in ["u_height", "u_slope", "u_weight", "u_aux", "u_diffuse", "u_tiles", "u_detail"].iter().enumerate() {
+            for (i, n) in ["u_height", "u_slope", "u_weight", "u_aux", "u_diffuse", "u_tiles", "u_detail", "u_near"].iter().enumerate() {
                 gl.active_texture(glow::TEXTURE0 + i as u32);
-                gl.bind_texture(if i >= 5 { glow::TEXTURE_2D_ARRAY } else { glow::TEXTURE_2D }, Some(self.tex[i]));
+                gl.bind_texture(if i == 5 || i == 6 { glow::TEXTURE_2D_ARRAY } else { glow::TEXTURE_2D }, Some(self.tex[i]));
                 gl.uniform_1_i32(gl.get_uniform_location(p, n).as_ref(), i as i32);
             }
             gl.uniform_2_i32(gl.get_uniform_location(p, "u_squares").as_ref(), self.dims.0 as i32, self.dims.1 as i32);
@@ -603,6 +642,7 @@ impl Renderer {
             u4(p, "u_dscale", std::array::from_fn(|i| f.look.layers[i].scale));
             u4(p, "u_dmult", std::array::from_fn(|i| f.look.layers[i].detail));
             u3(p, "u_maps", Vec3::from_array(f.maps.map(|b| b as u8 as f32)));
+            gl.uniform_2_f32(gl.get_uniform_location(p, "u_marks").as_ref(), f.look.marks, f.look.veins.clamp(0.0, 1.0));
             u4(p, "u_tile", std::array::from_fn(|i| f.look.layers[i].tile.max(8.0)));
             u4(p, "u_look", [f.look.variation, f.look.topolines, f.look.topo_step.max(1.0), f.look.shade]);
             let on = |b: bool| b as u8 as f32;

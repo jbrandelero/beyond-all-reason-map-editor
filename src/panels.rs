@@ -547,8 +547,18 @@ impl App {
     }
 
     fn p_texture(&mut self, ui: &mut Ui) {
-        self.pick_tool(ui, &[("auto", t("Automatic")), ("texture", t("Paint")), ("erase", t("Erase"))]);
-        if self.tool[2] == 0 {
+        self.pick_tool(ui, &[("auto", t("Automatic")), ("texture", t("Paint")), ("erase", t("Erase")), ("shine", t("Shine"))]);
+        if self.tool[2] == 3 {
+            self.brush_group(ui, true);
+            head(ui, t("Shine"));
+            slider(ui, t("Shine"), &mut self.shine, 0.0..=2.0, "×");
+            note(ui, t("How much the ground glints in the sun. 1 is the layer's own, 0 is dull and 2 looks wet or metallic. Turn the 3D view to see it."));
+            if self.doc.gloss.iter().any(|g| *g != 128) && wide(ui, "erase", t("Clear the painted shine")).clicked() {
+                self.doc.gloss.fill(128);
+                self.stale_aux = true;
+                self.touch(false);
+            }
+        } else if self.tool[2] == 0 {
             head(ui, t("By slope and height"));
             let l = &mut self.doc.meta.look;
             let mut ch = slider(ui, t("Gravel from"), &mut l.gravel_from, 5.0..=80.0, "°");
@@ -611,6 +621,7 @@ impl App {
         }
         ch |= percent(ui, t("Baked shade"), &mut l.shade);
         ch |= percent(ui, t("Stains at metal and vents"), &mut l.marks);
+        ch |= percent(ui, t("Exposed metal under spots"), &mut l.veins);
         if ch {
             self.touch(false);
             self.stale_mini = true;
@@ -621,8 +632,10 @@ impl App {
             note(ui, t("Painted layers cover it. Ideal size: 512 pixels per map unit."));
             if wide(ui, "erase", t("Go back to the layers")).clicked() {
                 self.doc.assets.diffuse = None;
+                self.doc.assets.tiles = None;
+                self.doc.meta.origin = None;
                 let (l, d) = (&mut self.doc.meta.look, look_preset(0).0);
-                (l.shade, l.topolines, l.marks) = (d.shade, d.topolines, d.marks);
+                (l.shade, l.topolines, l.marks, l.veins) = (d.shade, d.topolines, d.marks, d.veins);
                 self.stale_assets = true;
                 self.touch(true);
             }

@@ -181,9 +181,12 @@ pub fn load(path: &Path) -> Res<Model> {
 }
 
 /// A model texture as the engine sees it: it flips .dds files, and only those.
-fn texture(b: &[u8]) -> Option<image::DynamicImage> {
-    let i = image::load_from_memory(b).ok()?;
-    Some(if b.starts_with(b"DDS ") { i.flipv() } else { i })
+pub fn texture(b: &[u8]) -> Option<image::DynamicImage> {
+    if b.starts_with(b"DDS ") {
+        return crate::smf::read_dds(b).map(Into::into).or_else(|| Some(image::load_from_memory(b).ok()?.flipv()));
+    }
+    // a .tga has no signature to go by
+    image::load_from_memory(b).or_else(|_| image::load_from_memory_with_format(b, image::ImageFormat::Tga)).ok()
 }
 
 /// BAR stores opacity in the second texture's alpha.

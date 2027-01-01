@@ -203,3 +203,49 @@ fn brush_shapes_follow_the_symmetry() {
     let of = |seed| Brush { form: Form::Jagged, seed, ..Brush::new(300.0) }.outline(1.0);
     assert!(of(1) != of(2));
 }
+
+/// The blocks of every ground tile of an opened map, in map order.
+fn ground(d: &Doc) -> Vec<Vec<u8>> {
+    let t = d.assets.tiles.as_ref().unwrap();
+    t.index.iter().map(|i| t.data[*i as usize * 680..][..680].to_vec()).collect()
+}
+
+#[test]
+fn copies_keep_the_look_of_the_map() {
+    let opts = files::ExportOpts { detail: 256, ..Default::default() };
+    let p = tmp("copy.sd7");
+    files::export_sd7(&map(0, Sym::Rot180, 4, 4), &p, &opts, &|_| ()).unwrap();
+    let mut a = files::open(&p).unwrap();
+    assert!(a.meta.spots.iter().all(|s| s.drawn));
+    let pictures: Vec<_> = a.assets.pack.files.iter().filter(|f| f.0.starts_with("origin/")).cloned().collect();
+    assert!(pictures.len() >= 4, "only {} pictures came along", pictures.len());
+    // something that this editor does not know about
+    let o = a.meta.origin.as_mut().unwrap();
+    o.info = o.info.replacen('{', "{ custom = { own = 7 }, splats = { texScales = { 0.5, 0.25, 0.125, 0.0625 } },", 1);
+    a.meta.env.fog_start = 0.123;
+    a.meta.name = "Another Name".into();
+
+    files::export_sd7(&a, &p, &opts, &|_| ()).unwrap();
+    let b = files::open(&p).unwrap();
+    assert!(ground(&a) == ground(&b), "the texture changed");
+    let info = crate::lua::parse(&b.meta.origin.as_ref().unwrap().info);
+    assert_eq!(info.get("custom").get("own").num(), Some(7.0));
+    assert_eq!(info.get("atmosphere").get("fogstart").num(), Some(0.123));
+    assert_eq!(info.get("name").str(), Some("Another Name 1.0"));
+    for (n, d) in &pictures {
+        assert!(b.assets.pack.files.iter().any(|f| f.0 == *n && f.1 == *d), "{n} changed");
+    }
+
+    // painting touches only its own tiles, also after a trip through a project
+    let p2 = tmp("copy.barmap");
+    files::save_project(&b, &p2).unwrap();
+    let mut c = files::open(&p2).unwrap();
+    assert!(ground(&b) == ground(&c) && b.meta == c.meta);
+    c.paint[0] = [255, 0, 0, 0];
+    c.gloss[5] = 255;
+    files::export_sd7(&c, &p, &opts, &|_| ()).unwrap();
+    let e = files::open(&p).unwrap();
+    let n = ground(&b).iter().zip(ground(&e)).filter(|(a, b)| *a != b).count();
+    assert!((1..=4).contains(&n), "{n} tiles changed");
+    assert!(e.assets.pack.files.iter().any(|f| f.0.contains("_gloss.dds")));
+}

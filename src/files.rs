@@ -61,8 +61,12 @@ pub fn save_project(doc: &Doc, path: &Path) -> Res<()> {
         fast(&mut p, "paint.rgba", bytemuck::cast_slice(&doc.paint))?;
         fast(&mut p, "types.u8", &doc.types)?;
         fast(&mut p, "grass.u8", &doc.grass)?;
+        fast(&mut p, "gloss.u8", &doc.gloss)?;
         let a = &doc.assets;
-        if let Some(d) = &a.diffuse {
+        if let Some(t) = &a.tiles {
+            fast(&mut p, "tiles.idx", bytemuck::cast_slice(&t.index))?;
+            fast(&mut p, "tiles.bc1", &t.data)?;
+        } else if let Some(d) = &a.diffuse {
             fast(&mut p, "diffuse.png", &png(&DynamicImage::ImageRgb8((**d).clone()))?)?;
         }
         for (i, l) in a.layers.iter().enumerate() {
@@ -103,6 +107,16 @@ pub fn load_project(path: &Path) -> Res<Doc> {
     fill(&mut r, "types.u8", &mut d.types)?;
     fill(&mut r, "grass.u8", &mut d.grass)?;
     let names: Vec<String> = r.archive().files.iter().map(|f| f.name().to_string()).collect();
+    let has = |n: &str| names.iter().any(|m| m == n);
+    if has("gloss.u8") {
+        fill(&mut r, "gloss.u8", &mut d.gloss)?;
+    }
+    if has("tiles.idx") {
+        let (mx, mz) = (d.mx(), d.mz());
+        let mut index = vec![0; mx * mz / 16];
+        fill(&mut r, "tiles.idx", &mut index)?;
+        d.assets.set_tiles(Tiles { data: r.read_file("tiles.bc1").map_err(e2s)?, index }, mx, mz);
+    }
     let mut pack = Pack::default();
     for n in names {
         let get = |r: &mut ArchiveReader<File>| r.read_file(&n).map_err(e2s);
@@ -115,6 +129,10 @@ pub fn load_project(path: &Path) -> Res<Doc> {
         } else if let Some(f) = n.strip_prefix("pack/") {
             pack.files.push((f.to_string(), Arc::new(get(&mut r)?)));
         }
+    }
+    if d.meta.look.veins < 0.0 {
+        // a finished texture from before 1.3 most likely shows its metal already
+        d.meta.look.veins = if d.assets.diffuse.is_some() { 0.0 } else { 1.0 };
     }
     crate::models::repair(&mut pack);
     pack.files.retain(|f| !(f.0.eq_ignore_ascii_case("features/geovent.lua") && f.1.starts_with(OLD_GEOVENT)));
@@ -176,12 +194,63 @@ pub fn base_name(m: &Meta) -> String {
     if s.is_empty() { "map".into() } else { s }
 }
 
+/// mapinfo.lua. A map that was opened keeps whatever its own file said and was not changed here.
 pub fn mapinfo(doc: &Doc, base: &str, range: (f32, f32), sky: Option<&str>, o: &ExportOpts) -> Val {
-    let m = &doc.meta;
+    let max_metal = smf::metal_map(doc).1;
+    let now = info_of(&doc.meta, max_metal, base, range, sky, o);
+    let Some(from) = &doc.meta.origin else { return now };
+    let then = info_of(&from.meta, max_metal, base, range, sky, o);
+    let mut out = lua::parse(&from.info);
+    overlay(&mut out, &then, &now);
+    for k in ["name", "shortname", "description", "author", "version", "mapfile", "modtype", "maxmetal", "smf"] {
+        out.set(k, now.get(k).clone());
+    }
+    if let Some(s) = sky {
+        out.sub("atmosphere").set("skybox", s.into());
+    }
+    if gloss_changed(doc) {
+        out.sub("resources").set("speculartex", format!("{base}_gloss.dds").as_str().into());
+    }
+    if grass_changed(doc) {
+        let g = out.sub("custom").sub("grassconfig");
+        g.set("grassdisttga", "mapconfig/grass_dist.tga".into());
+        g.set("patchresolution", 32.0.into());
+    }
+    out
+}
+
+/// Copies what differs between `then` and `now` into `out`, and fills what could not be read.
+fn overlay(out: &mut Val, then: &Val, now: &Val) {
+    let Val::Table(t) = now else { return };
+    for (k, v) in t.iter().filter(|e| e.0 != "resources") {
+        let list = matches!(v, Val::Table(t) if t.iter().enumerate().all(|(i, e)| e.0 == (i + 1).to_string()));
+        if matches!(v, Val::Table(_)) && !list && then.get(k) != v {
+            overlay(out.sub(k), then.get(k), v);
+        } else if then.get(k) != v || (out.has(k) && *out.get(k) == Val::Nil) {
+            out.set(k, v.clone());
+        }
+    }
+    // entries that were removed here, such as start positions
+    if let (Val::Table(o), Val::Table(a)) = (out, then) {
+        o.retain(|e| now.has(&e.0) || !a.iter().any(|t| t.0.eq_ignore_ascii_case(&e.0)));
+    }
+}
+
+fn grass_changed(doc: &Doc) -> bool {
+    doc.meta.origin.as_ref().is_none_or(|o| o.grass != fingerprint(&doc.grass))
+}
+
+fn gloss_changed(doc: &Doc) -> bool {
+    doc.gloss.iter().any(|g| *g != 128) || (!crate::bake::bare_spots(doc).is_empty() && doc.meta.look.veins > 0.0)
+}
+
+/// Pictures of an opened map's ground travel in the pack under this folder.
+const GROUND: &str = "origin/";
+
+fn info_of(m: &Meta, max_metal: f32, base: &str, range: (f32, f32), sky: Option<&str>, o: &ExportOpts) -> Val {
     let (e, l) = (&m.env, &m.look);
     let sun = e.sun_dir();
     let mul = |c: [f32; 3], k: f32| c.map(|v| (v * k).clamp(0.0, 2.0));
-    let (_, max_metal) = smf::metal_map(doc);
     let mut teams: Vec<&Start> = m.starts.iter().collect();
     teams.sort_by_key(|s| s.ally);
     let teams = teams.iter().enumerate().map(|(i, s)| (i.to_string(), tab![startpos: tab![x: s.p.x.round(), z: s.p.y.round()], allyteam: s.ally as f32])).collect();
@@ -345,26 +414,45 @@ pub fn export_sd7(doc: &Doc, path: &Path, o: &ExportOpts, progress: &(dyn Fn(f32
                 let f = |s: usize| ((side * s / sx.max(sz)).next_power_of_two()).min((s * 512).next_power_of_two()).max(64);
                 (f(sx), f(sz))
             };
-            if o.normal {
+            let own = doc.meta.origin.is_none();
+            if o.normal && own {
                 let (w, h) = fit(o.detail);
                 p.bytes(&format!("maps/{base}_normal.dds"), &smf::dds(baker.normal_map(w, h), w, h))?;
             }
             progress(0.9);
-            if o.specular {
+            if o.specular && own {
                 let (w, h) = fit(o.detail / 2);
-                p.bytes(&format!("maps/{base}_spec.dds"), &smf::dds(baker.specular_map(w, h), w, h))?;
+                p.bytes(&format!("maps/{base}_spec.dds"), &smf::dds(baker.specular_map(w, h, None), w, h))?;
             }
-            let (w, h) = fit(2048);
-            p.bytes(&format!("maps/{base}_splat.dds"), &smf::dds(baker.splat_map(w, h), w, h))?;
-            if o.dnts {
+            if !own && gloss_changed(doc) {
+                let was = lua::parse(&doc.meta.origin.as_ref().unwrap().info);
+                let was = was.get("resources").get("speculartex").str().and_then(|n| ground(doc, n));
+                let old = was.and_then(|b| crate::models::texture(b)).map(|i| i.to_rgba8());
+                let (w, h) = fit(o.detail / 2);
+                p.bytes(&format!("maps/{base}_gloss.dds"), &smf::dds(baker.specular_map(w, h, old.as_ref()), w, h))?;
+            }
+            if own {
+                let (w, h) = fit(2048);
+                p.bytes(&format!("maps/{base}_splat.dds"), &smf::dds(baker.splat_map(w, h), w, h))?;
+            }
+            if o.dnts && own {
                 for i in 0..4 {
                     p.bytes(&format!("maps/{base}_detail{}.dds", i + 1), &smf::dds(detail_normal(i, 1024), 1024, 1024))?;
                 }
             }
-            p.bytes("mapconfig/grass_dist.tga", &grass_tga(doc))?;
+            if grass_changed(doc) {
+                p.bytes("mapconfig/grass_dist.tga", &grass_tga(doc))?;
+            }
             let used_sky = doc.meta.env.skybox.as_deref();
             for (n, d) in doc.assets.pack.files.iter().filter(|f| Some(f.0.as_str()) != used_sky && !f.0.contains("..")) {
-                p.bytes(n, d)?;
+                let n = match n.strip_prefix(GROUND) {
+                    Some(_) if own => continue,
+                    Some(n) => n,
+                    None => n,
+                };
+                if !p.1.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+                    p.bytes(n, d)?;
+                }
             }
             if !doc.meta.geos.is_empty() && !doc.assets.pack.files.iter().any(|f| f.0 == "features/geovent.lua") {
                 p.bytes("features/geovent.lua", GEOVENT.as_bytes())?;
@@ -392,6 +480,24 @@ pub fn export_sd7(doc: &Doc, path: &Path, o: &ExportOpts, progress: &(dyn Fn(f32
     })();
     let _ = std::fs::remove_file(&tmp);
     made
+}
+
+/// A picture of the opened map's ground, by the name that its mapinfo.lua gives.
+fn ground<'a>(doc: &'a Doc, name: &str) -> Option<&'a [u8]> {
+    let n = name.replace('\\', "/").to_lowercase();
+    let n = n.rsplit('/').next()?;
+    doc.assets.pack.files.iter().find(|f| f.0.starts_with(GROUND) && f.0.to_lowercase().ends_with(&format!("/{n}"))).map(|f| f.1.as_slice())
+}
+
+/// Grass density from a plain 8-bit TGA of any size, read like the game does: first row north.
+fn read_grass(b: &[u8], doc: &mut Doc) {
+    let half = |i: usize| b.get(i..i + 2).map_or(0, |v| u16::from_le_bytes([v[0], v[1]]) as usize);
+    let (w, h, at) = (half(12), half(14), 18 + b.first().copied().unwrap_or(0) as usize);
+    let Some(px) = b.get(at..at + w * h).filter(|_| b[1] == 0 && b[2] == 3 && b[16] == 8 && w * h > 0) else { return };
+    let (gw, gh) = (doc.mx() / 4, doc.mz() / 4);
+    for (i, o) in doc.grass.iter_mut().enumerate() {
+        *o = px[(i / gw * h / gh) * w + i % gw * w / gw];
+    }
 }
 
 /// 8-bit uncompressed TGA; the game reads its first row as the north edge.
@@ -431,6 +537,11 @@ fn carried(l: &str) -> bool {
     ["features/", "objects3d/", "unittextures/"].iter().any(|d| l.starts_with(d)) || (l.starts_with("maps/") && l.contains("sky") && l.ends_with(".dds"))
 }
 
+/// Pictures that a mapinfo.lua can refer to.
+fn picture(l: &str) -> bool {
+    ["maps/", "bitmaps/", "mapconfig/"].iter().any(|d| l.starts_with(d)) && [".dds", ".png", ".tga", ".bmp", ".jpg", ".jpeg"].iter().any(|e| l.ends_with(e))
+}
+
 /// Reads only the feature files of a map archive.
 pub fn feature_files(path: &Path) -> Res<Vec<(String, Vec<u8>)>> {
     let mut r = ArchiveReader::open(path, Password::empty()).map_err(e2s)?;
@@ -459,7 +570,7 @@ fn import_sd7(path: &Path) -> Res<Doc> {
     let names: Vec<String> = r.archive().files.iter().map(|f| f.name().replace('\\', "/")).collect();
     let want = |n: &str| {
         let l = n.to_lowercase();
-        l == "mapinfo.lua" || l.ends_with(".smf") || l.ends_with(".smt") || l == "mapconfig/map_metal_layout.lua" || l == "mapconfig/featureplacer/set.lua" || l == "mapconfig/lava.lua" || l == "mapconfig/map_startboxes.lua" || carried(&l)
+        l == "mapinfo.lua" || l.ends_with(".smf") || l.ends_with(".smt") || l == "mapconfig/map_metal_layout.lua" || l == "mapconfig/featureplacer/set.lua" || l == "mapconfig/lava.lua" || l == "mapconfig/map_startboxes.lua" || picture(&l) || carried(&l)
     };
     if !names.iter().any(|n| n.to_lowercase().ends_with(".smf")) {
         return Err("there is no .smf map inside this archive".into());
@@ -497,6 +608,7 @@ fn import_sd7(path: &Path) -> Res<Doc> {
         max_metal,
     )?;
     let size = d.size();
+    let painted = d.assets.diffuse.is_some();
     let m = &mut d.meta;
     let text = |k: &str| info.get(k).str().map(|s| s.to_string());
     m.version = text("version").unwrap_or_default();
@@ -531,6 +643,10 @@ fn import_sd7(path: &Path) -> Res<Doc> {
     col(&mut e.fog_color, a.get("fogcolor"));
     col(&mut e.sky_color, a.get("skycolor"));
     col(&mut e.sun_color, a.get("suncolor"));
+    // what lights the ground counts more than the colour of the sun's disc
+    if let Some(c) = l.get("grounddiffusecolor").vec3() {
+        e.sun_color = c.map(|v| v / 0.85);
+    }
     col(&mut e.ambient, l.get("groundambientcolor"));
     set(&mut e.shadow, num(l, "groundshadowdensity"));
     col(&mut e.water_color, w.get("surfacecolor"));
@@ -572,9 +688,14 @@ fn import_sd7(path: &Path) -> Res<Doc> {
             t.hardness = num(v, "hardness").unwrap_or(1.0);
         }
     }
+    let splats = info.get("splats");
+    for (i, l) in m.look.layers.iter_mut().enumerate() {
+        set(&mut l.scale, num(splats.get("texscales"), &(i + 1).to_string()));
+        set(&mut l.detail, num(splats.get("texmults"), &(i + 1).to_string()));
+    }
     if m.spots.is_empty()
         && let Val::Table(t) = table("mapconfig/map_metal_layout.lua").get("spots") {
-            m.spots = t.iter().filter_map(|(_, v)| Some(Spot { p: Vec2::new(num(v, "x")?, num(v, "z")?), value: num(v, "metal").unwrap_or(2.0) })).collect();
+            m.spots = t.iter().filter_map(|(_, v)| Some(Spot { p: Vec2::new(num(v, "x")?, num(v, "z")?), value: num(v, "metal").unwrap_or(2.0), drawn: painted })).collect();
         }
     if let Val::Table(t) = table("mapconfig/featureplacer/set.lua").get("objectlist") {
         for (_, v) in t {
@@ -611,7 +732,21 @@ fn import_sd7(path: &Path) -> Res<Doc> {
         let l = n.to_lowercase();
         carried(&l) && (!l.starts_with("maps/") || m.env.skybox.as_deref() == Some(n))
     };
+    // the ground's own pictures, so that a copy looks like the map it came from
+    let mut named = vec![];
+    info.strings(&mut named);
+    let named: Vec<String> = named.iter().filter_map(|n| n.replace('\\', "/").to_lowercase().rsplit('/').next().map(str::to_string)).filter(|n| n.contains('.')).collect();
     let mut pack = Pack::default();
+    if painted && matches!(info, Val::Table(_)) {
+        let sky = m.env.skybox.clone();
+        for (n, b) in got.iter().filter(|g| picture(&g.0.to_lowercase()) && Some(&g.0) != sky.as_ref()) {
+            if named.iter().any(|m| n.to_lowercase().ends_with(&format!("/{m}"))) {
+                pack.files.push((format!("{GROUND}{n}"), Arc::new(b.clone())));
+            }
+        }
+    }
+    let grass = info.get("custom").get("grassconfig").get("grassdisttga").str().map(|s| s.replace('\\', "/").to_lowercase());
+    let grass = grass.and_then(|s| got.iter().find(|g| g.0.to_lowercase() == s)).map(|g| g.1.clone());
     crate::models::merge(&mut pack, got.iter().filter(|g| keep(&g.0)).cloned().collect(), &used);
     d.assets.pack = Arc::new(pack);
     let ok = |p: &Vec2| p.is_finite() && p.cmpge(Vec2::ZERO).all() && p.cmple(size).all();
@@ -619,6 +754,14 @@ fn import_sd7(path: &Path) -> Res<Doc> {
     d.meta.features.retain(|s| ok(&s.p));
     d.meta.geos.retain(ok);
     d.meta.spots.retain(|s| ok(&s.p));
+    if let Some(g) = grass {
+        read_grass(&g, &mut d);
+    }
+    if painted && matches!(info, Val::Table(_)) {
+        let text = got.iter().find(|g| g.0.eq_ignore_ascii_case("mapinfo.lua")).map(|g| String::from_utf8_lossy(&g.1).into_owned()).unwrap_or_default();
+        let meta = Meta { spots: vec![], geos: vec![], features: vec![], boxes: vec![], ..d.meta.clone() };
+        d.meta.origin = Some(Box::new(Origin { info: text, meta, grass: fingerprint(&d.grass) }));
+    }
     Ok(d)
 }
 

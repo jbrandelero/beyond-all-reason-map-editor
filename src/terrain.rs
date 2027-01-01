@@ -267,7 +267,7 @@ pub fn distribute_metal(doc: &mut Doc, per_side: usize, value: f32, seed: u64) {
         gap *= 0.85;
     }
     pts.extend(add);
-    doc.meta.spots = pts.into_iter().map(|p| Spot { p, value }).collect();
+    doc.meta.spots = pts.into_iter().map(|p| Spot { p, value, drawn: false }).collect();
     let (geos, starts, feats, boxes) = (doc.meta.geos.clone(), doc.meta.starts.clone(), doc.meta.features.clone(), doc.meta.boxes.clone());
     doc.symmetrize_items(sym);
     (doc.meta.geos, doc.meta.starts, doc.meta.features, doc.meta.boxes) = (geos, starts, feats, boxes);

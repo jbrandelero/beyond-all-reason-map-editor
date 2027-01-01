@@ -56,6 +56,7 @@ struct Edit {
     paint: Diff<[u8; 4]>,
     types: Diff<u8>,
     grass: Diff<u8>,
+    gloss: Diff<u8>,
     meta: Option<(Meta, Meta)>,
     assets: Option<(Assets, Assets)>,
 }
@@ -69,7 +70,7 @@ enum Step {
 impl Step {
     fn bytes(&self) -> usize {
         match self {
-            Step::Edit(e) => e.h.bytes() + e.paint.bytes() + e.types.bytes() + e.grass.bytes(),
+            Step::Edit(e) => e.h.bytes() + e.paint.bytes() + e.types.bytes() + e.grass.bytes() + e.gloss.bytes(),
             Step::Swap(a, b) => (a.h.len() + b.h.len()) * 9,
         }
     }
@@ -104,10 +105,11 @@ impl History {
                 paint: Diff::take(&mut s.paint, &doc.paint, mx),
                 types: Diff::take(&mut s.types, &doc.types, mx / 2),
                 grass: Diff::take(&mut s.grass, &doc.grass, mx / 4),
+                gloss: Diff::take(&mut s.gloss, &doc.gloss, mx / 2),
                 meta: (s.meta != doc.meta).then(|| (std::mem::replace(&mut s.meta, doc.meta.clone()), doc.meta.clone())),
                 assets: (!same).then(|| (std::mem::replace(&mut s.assets, doc.assets.clone()), doc.assets.clone())),
             };
-            if e.h.0.is_empty() && e.paint.0.is_empty() && e.types.0.is_empty() && e.grass.0.is_empty() && e.meta.is_none() && e.assets.is_none() {
+            if e.h.0.is_empty() && e.paint.0.is_empty() && e.types.0.is_empty() && e.grass.0.is_empty() && e.gloss.0.is_empty() && e.meta.is_none() && e.assets.is_none() {
                 return false;
             }
             Step::Edit(Box::new(e))
@@ -146,6 +148,7 @@ impl History {
                     e.paint.put(&mut d.paint, mx, back);
                     e.types.put(&mut d.types, mx / 2, back);
                     e.grass.put(&mut d.grass, mx / 4, back);
+                    e.gloss.put(&mut d.gloss, mx / 2, back);
                     if let Some(m) = &e.meta {
                         d.meta = pick(m);
                     }

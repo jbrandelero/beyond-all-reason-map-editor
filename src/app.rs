@@ -182,6 +182,8 @@ pub struct App {
     pub stamp_rot: f32,
     pub stamp_img: Option<terrain::StampImage>,
     pub layer: usize,
+    /// What the shine brush paints: 0 dull, 1 as it was, 2 wet.
+    pub shine: f32,
     pub spot_value: f32,
     pub per_side: usize,
     pub set_tab: usize,
@@ -278,6 +280,7 @@ impl App {
             stamp_rot: 0.0,
             stamp_img: None,
             layer: 0,
+            shine: 1.7,
             spot_value: 2.0,
             per_side: 20,
             set_tab: 0,
@@ -581,7 +584,7 @@ impl App {
     fn place(&mut self, i: Item, p: V2) {
         let m = &mut self.doc.meta;
         match i {
-            Item::Spot(k) => m.spots[k].p = p,
+            Item::Spot(k) => (m.spots[k].p, m.spots[k].drawn) = (p, false),
             Item::Geo(k) => m.geos[k] = p,
             Item::Feature(k) => m.features[k].p = p,
             Item::Start(k) => m.starts[k].p = p,
@@ -798,7 +801,7 @@ impl App {
             ..self.show.clone()
         };
         let moving = m.env.lava && show.water;
-        let f = Shot { mvp, eye: if self.top { Vec3::new(cam.target.x, cam.dist, cam.target.y) } else { cam.eye(ground) }, show, env: m.env.clone(), look: m.look.clone(), types: m.types.iter().map(|t| t.color).collect(), size, base: self.range.0.min(0.0) - 140.0, time: if moving { ctx.input(|i| i.time) as f32 } else { 3.0 }, liquid: self.doc.liquid_level(), maps: [self.opts.normal, self.opts.specular, self.opts.dnts] };
+        let f = Shot { mvp, eye: if self.top { Vec3::new(cam.target.x, cam.dist, cam.target.y) } else { cam.eye(ground) }, show, env: m.env.clone(), look: m.look.clone(), types: m.types.iter().map(|t| t.color).collect(), size, base: self.range.0.min(0.0) - 140.0, time: if moving { ctx.input(|i| i.time) as f32 } else { 3.0 }, liquid: self.doc.liquid_level(), maps: if m.origin.is_some() { [false; 3] } else { [self.opts.normal, self.opts.specular, self.opts.dnts] } };
         if moving {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
@@ -974,7 +977,7 @@ impl App {
         let tool = self.tool[self.mode as usize];
         let (c, sides) = self.copies_on(h);
         let style = |i: usize| Stroke::new(2.0, if i == 0 { ACCENT } else { Color32::from_white_alpha(150) });
-        let brush = matches!((self.mode, tool), (Mode::Terrain, _) | (Mode::Texture, 1 | 2) | (Mode::Features, 1 | 3) | (Mode::Types, 0 | 2) | (Mode::Grass, 0 | 1));
+        let brush = matches!((self.mode, tool), (Mode::Terrain, _) | (Mode::Texture, 1..=3) | (Mode::Features, 1 | 3) | (Mode::Types, 0 | 2) | (Mode::Grass, 0 | 1));
         if self.mode == Mode::Terrain && tool == 4 && self.drag.active {
             let (a, b) = (self.copies(self.drag.from), &c);
             for (i, (a, b)) in a.iter().zip(b).enumerate() {
@@ -1100,7 +1103,7 @@ impl App {
                 }
                 for q in self.copies(p) {
                     let m = &mut self.doc.meta;
-                    if tool == 0 { m.spots.push(Spot { p: q, value: self.spot_value }) } else { m.geos.push(q) }
+                    if tool == 0 { m.spots.push(Spot { p: q, value: self.spot_value, drawn: false }) } else { m.geos.push(q) }
                 }
                 self.stale_ground = true;
                 self.touch(false);
@@ -1192,6 +1195,19 @@ impl App {
                     let a = terrain::brush_height(&mut self.doc, op, &brushes[i], &all, i, to, dt);
                     self.grow(a);
                 }
+            }
+            Mode::Texture if tool == 3 => {
+                let w = self.doc.mx() / 2;
+                let to = self.shine * 127.5;
+                let s = (self.brush.strength * dt * 14.0).min(1.0);
+                for (c, b) in all.iter().zip(&brushes) {
+                    terrain::paint_bytes(&mut self.doc.gloss, w, 16.0, *c, b, |k, v| {
+                        let d = (to - v as f32) * k * s;
+                        (v as f32 + if d > 0.0 { d.ceil().min(to.round() - v as f32) } else { d.floor().max(to.round() - v as f32) }) as u8
+                    });
+                }
+                self.ren.lock().unwrap().sync_near(&self.gl, &self.doc);
+                self.touched = true;
             }
             Mode::Texture if tool > 0 => {
                 for i in 0..all.len() {
@@ -1479,9 +1495,11 @@ impl App {
     pub fn load_diffuse(&mut self, p: &Path) {
         if let Some(i) = self.picture(p) {
             self.doc.assets.diffuse = Some(Arc::new(i.to_rgb8()));
+            self.doc.assets.tiles = None;
+            self.doc.meta.origin = None;
             // the picture brings its own shading
             let l = &mut self.doc.meta.look;
-            (l.shade, l.topolines, l.marks) = (0.0, 0.0, 0.0);
+            (l.shade, l.topolines, l.marks, l.veins) = (0.0, 0.0, 0.0, 0.0);
             self.stale_assets = true;
             self.touch(true);
         }

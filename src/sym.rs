@@ -140,6 +140,7 @@ impl Doc {
         raster(&mut self.paint, mx, 8.0, sym, size);
         raster(&mut self.types, mx / 2, 16.0, sym, size);
         raster(&mut self.grass, mx / 4, 32.0, sym, size);
+        raster(&mut self.gloss, mx / 2, 16.0, sym, size);
     }
     /// Copies metal, vents, features, starts and boxes the same way.
     pub fn symmetrize_items(&mut self, sym: Sym) {
@@ -148,7 +149,7 @@ impl Doc {
         }
         let size = self.size();
         let m = &mut self.meta;
-        copies(&mut m.spots, sym, size, 64.0, |s| s.p, |x, s| Spot { p: x.apply(s.p, size), value: s.value });
+        copies(&mut m.spots, sym, size, 64.0, |s| s.p, |x, s| Spot { p: x.apply(s.p, size), value: s.value, drawn: false });
         copies(&mut m.geos, sym, size, 64.0, |s| *s, |x, s| x.apply(*s, size));
         copies(&mut m.features, sym, size, 8.0, |s| s.p, |x, s| Feature { p: x.apply(s.p, size), rot: x.heading(s.rot), ..s.clone() });
         let n = sym.group().len();
