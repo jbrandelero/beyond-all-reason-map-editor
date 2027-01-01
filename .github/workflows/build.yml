@@ -39,8 +39,8 @@ jobs:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x64 }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: linux-x64 }
-          - { os: macos-latest, target: aarch64-apple-darwin, name: macos-arm64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, name: macos-x64 }
+          # one program for Apple Silicon and Intel
+          - { os: macos-latest, target: aarch64-apple-darwin, second: x86_64-apple-darwin, name: macos-universal }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -48,10 +48,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - if: matrix.second
+        run: rustup target add ${{ matrix.second }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
+      - if: matrix.second
+        run: cargo build --release --locked --target ${{ matrix.second }}
       - name: Package
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -70,7 +74,7 @@ jobs:
             macos-*)
               app="$name/Cartograph.app/Contents"
               mkdir -p "$app/MacOS" "$app/Resources"
-              cp "$bin" "$app/MacOS/"
+              lipo -create "$bin" "target/${{ matrix.second }}/release/bar-map-editor" -output "$app/MacOS/bar-map-editor"
               sed "s/@VERSION@/$version/" packaging/Info.plist > "$app/Info.plist"
               sips -s format icns assets/icon.png --out "$app/Resources/icon.icns"
               codesign --force --deep -s - "$name/Cartograph.app"

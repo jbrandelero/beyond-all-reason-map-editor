@@ -24,8 +24,7 @@ Making a BAR map usually takes several tools: one for the terrain, one for paint
 |---|---|
 | **Windows** | `windows-x64.zip` |
 | **Linux** | `linux-x64.tar.gz` |
-| **macOS, Apple Silicon** | `macos-arm64.zip` |
-| **macOS, Intel** | `macos-x64.zip` |
+| **macOS** | `macos-universal.zip` |
 
 **[Get the latest version](https://github.com/jbrandelero/beyond-all-reason-map-editor/releases/latest)**. Unpack it and start `bar-map-editor`. There is nothing to install. It needs OpenGL 3.3.
 
@@ -124,7 +123,7 @@ Copy [`lang/es.json`](lang/es.json), translate the right-hand side, and save it 
 
 ### Releases
 
-Every push is tested and built for all four platforms. To publish a release, raise `version` in `Cargo.toml` and push to `main`. GitHub Actions does the rest.
+Every push is tested and built for Windows, Linux and macOS. To publish a release, raise `version` in `Cargo.toml` and push to `main`. GitHub Actions does the rest.
 
 ## License
 
