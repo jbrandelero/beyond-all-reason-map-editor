@@ -96,6 +96,8 @@ Você também pode arrastar qualquer um deles para a janela. O mapa exportado co
 - O lobby do BAR tira as áreas iniciais do próprio banco de mapas. As áreas que você desenha vão no mapa como referência para esse cadastro.
 - As árvores, rochas e cristais do jogo aparecem como formas simples no editor. Os modelos importados aparecem como são.
 - Antes de enviar um mapa, leia a [lista de verificação do BAR](https://www.beyondallreason.info/guide/map-checklist).
+- **Jogar com amigos:** o Skirmish aceita qualquer mapa da sua pasta. As salas online só oferecem mapas que estão no banco de dados do BAR, então um mapa novo precisa passar antes pela [revisão de mapas do BAR](https://www.beyondallreason.info/guide/map-reviews-process).
+- **Jogadores de IA:** a BARbarian não precisa de nada especial no mapa. Ela usa os pontos de metal que o jogo encontra, que são os que você coloca, e começa dentro da área de início do time dela. Nada no código dela evita lava, então ela pode entrar nela.
 
 ## Sem abrir a janela
 
@@ -130,3 +132,11 @@ Todo push é testado e compilado para Windows, Linux e macOS. Para publicar uma 
 [GPL v2](LICENSE) ou qualquer versão posterior. As fontes Barlow e B612 Mono usam a SIL Open Font License.
 
 Este é um projeto independente, sem vínculo com a equipe do Beyond All Reason. O formato dos mapas segue o código do [motor Recoil](https://github.com/beyond-all-reason/RecoilEngine), e o fluxo de trabalho segue o [guia de mapas do BAR](https://www.beyondallreason.info/guide/mapmaking-resources).
+
+O irmão dele: [Rulesmith, o editor de modos de jogo](https://github.com/jbrandelero/beyond-all-reason-setting-editor).
+
+## Patrocínio
+
+<a href="https://brandelero.co"><img src="docs/sponsor.png" height="48" alt="Brandelero Consulting"></a>
+
+Patrocinado pela [Brandelero](https://brandelero.co), desenvolvimento de software sob medida.

@@ -96,6 +96,8 @@ You can also drop any of these onto the window. An exported map contains the `.s
 - BAR's lobby takes start boxes from its own map database. The boxes you draw travel in the map as a reference for that entry.
 - The trees, rocks and crystals of the game appear as simple shapes in the editor. Imported models show their real look.
 - Before you submit a map, read the [BAR map checklist](https://www.beyondallreason.info/guide/map-checklist).
+- **Playing with friends:** Skirmish takes any map in your folder. Online rooms only offer maps that are in BAR's own database, so a new map needs the [BAR map review](https://www.beyondallreason.info/guide/map-reviews-process) first.
+- **AI players:** BARbarian needs nothing special from a map. It uses the metal spots the game finds, which are the ones you place, and starts inside its team's start box. Nothing in its code avoids lava, so it may walk into it.
 
 ## Without the window
 
@@ -130,3 +132,11 @@ Every push is tested and built for Windows, Linux and macOS. To publish a releas
 [GPL v2](LICENSE) or any later version. The fonts Barlow and B612 Mono are under the SIL Open Font License.
 
 This is an independent project and is not affiliated with the Beyond All Reason team. The map format follows the [Recoil engine](https://github.com/beyond-all-reason/RecoilEngine) source, and the workflow follows the [BAR mapmaking guide](https://www.beyondallreason.info/guide/mapmaking-resources).
+
+Its sibling: [Rulesmith, the game mode editor](https://github.com/jbrandelero/beyond-all-reason-setting-editor).
+
+## Sponsor
+
+<a href="https://brandelero.co"><img src="docs/sponsor.png" height="48" alt="Brandelero Consulting"></a>
+
+Sponsored by [Brandelero](https://brandelero.co), custom software development.

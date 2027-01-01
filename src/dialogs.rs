@@ -33,6 +33,22 @@ fn buttons(ui: &mut Ui, back: (&str, &str), go: Option<(&str, &str)>) -> (bool, 
     out
 }
 
+/// Who pays for the work: one block that opens their site.
+fn sponsor(ui: &mut Ui, logo: &TextureHandle) {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::click());
+    let p = ui.painter();
+    p.rect(rect, 6.0, if r.hovered() { RAISED } else { BG }, Stroke::new(1.0, if r.hovered() { ACCENT } else { LINE }), StrokeKind::Inside);
+    p.text(rect.left_top() + vec2(18.0, 11.0), Align2::LEFT_TOP, t("Sponsored by"), FontId::proportional(12.5), SOFT);
+    let s = logo.resolution_vec2();
+    p.image(logo.id(), Rect::from_min_size(rect.left_top() + vec2(18.0, 32.0), vec2(s.x * 38.0 / s.y, 38.0)), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+    p.text(pos2(rect.right() - 18.0, rect.top() + 42.0), Align2::RIGHT_CENTER, t("Custom software development"), bold(14.5), TEXT);
+    p.text(pos2(rect.right() - 18.0, rect.top() + 61.0), Align2::RIGHT_CENTER, "brandelero.co", FontId::proportional(13.0), ACCENT);
+    r.widget_info(|| WidgetInfo::labeled(Role::Link, true, "Brandelero"));
+    if r.on_hover_text("https://brandelero.co").on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        ui.ctx().open_url(OpenUrl::new_tab("https://brandelero.co"));
+    }
+}
+
 impl App {
     pub fn dialogs(&mut self, ctx: &Context) {
         // the dialog is taken out, so that its content may freely use the application
@@ -253,6 +269,11 @@ impl App {
             ctx.load_texture("logo", ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw()), TextureOptions::LINEAR)
         });
         let logo = logo.id();
+        let sponsored = self.thumbs.entry("sponsor".into()).or_insert_with(|| {
+            let i = image::load_from_memory(include_bytes!("../assets/sponsor.png")).map(|i| i.to_rgba8()).unwrap_or_default();
+            ctx.load_texture("sponsor", ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw()), TextureOptions::LINEAR)
+        });
+        let sponsored = &sponsored.clone();
         let ((done, _), close) = modal(ctx, "about", t("About Cartograph"), 480.0, |ui| {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
@@ -276,6 +297,8 @@ impl App {
             if wide(ui, "warn", t("Report a problem")).clicked() {
                 ctx.open_url(OpenUrl::new_tab(format!("{REPO}/issues/new")));
             }
+            ui.add_space(8.0);
+            sponsor(ui, sponsored);
             ui.add_space(6.0);
             note(ui, t("Free and open source, under the GPL. An independent project, not affiliated with the Beyond All Reason team."));
             buttons(ui, ("check", t("Done")), None)

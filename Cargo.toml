@@ -1,6 +1,6 @@
 [package]
 name = "bar-map-editor"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.95"
 description = "A map editor for Beyond All Reason"
@@ -10,7 +10,7 @@ default-run = "bar-map-editor"
 
 [dependencies]
 bytemuck = "1.25.2"
-eframe = { version = "0.38.1", default-features = false, features = ["glow","x11","default_fonts"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11", "wayland", "clipboard", "links", "default_fonts"] }
 egui = "0.38.1"
 glam = { version = "0.34.4", features = ["serde"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
