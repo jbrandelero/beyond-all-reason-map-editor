@@ -70,10 +70,12 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     pub author: String,
     pub scale: f32,
+    /// Show how to publish a map after each export.
+    pub guide: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: "en".into(), recent: vec![], author: String::new(), scale: 1.0 }
+        Settings { lang: "en".into(), recent: vec![], author: String::new(), scale: 1.0, guide: true }
     }
 }
 
@@ -132,6 +134,8 @@ pub enum Dialog {
     Resize { sx: usize, sz: usize, stretch: bool },
     Keys,
     About,
+    /// How a map gets into the game; with the file that was just exported.
+    Publish(Option<PathBuf>),
     /// Leave or replace the map although there are unsaved changes.
     Discard(After),
     Recover,
@@ -215,6 +219,8 @@ pub struct App {
     pub auto_at: std::time::Instant,
     pub dialog: Dialog,
     pub job: Option<Job>,
+    /// The map that the running export writes.
+    pub exported: Option<PathBuf>,
     pub toast: Option<(String, bool, std::time::Instant)>,
     pub rng: crate::noise::Rng,
     pub view: Rect,
@@ -299,6 +305,7 @@ impl App {
             auto_at: std::time::Instant::now(),
             dialog: Dialog::None,
             job: None,
+            exported: None,
             toast: None,
             rng: crate::noise::Rng::new(std::time::UNIX_EPOCH.elapsed().map_or(1, |d| d.as_nanos() as u64)),
             view: Rect::NOTHING,
@@ -457,6 +464,7 @@ impl App {
         let doc = self.doc.clone();
         let o = files::ExportOpts { detail: self.opts.detail, normal: self.opts.normal, specular: self.opts.specular, dnts: self.opts.dnts };
         self.dialog = Dialog::None;
+        self.exported = Some(p.clone());
         self.start_job(t("Exporting"), ctx, move |f| files::export_sd7(&doc, &p, &o, f).map(|_| format!("{} {}", t("Saved"), p.display())));
     }
 
@@ -1169,8 +1177,14 @@ impl eframe::App for App {
         if let Some(j) = &self.job
             && let Ok(r) = j.done.try_recv() {
                 self.job = None;
+                let exported = self.exported.take();
                 match r {
-                    Ok(s) => self.say(s, false),
+                    Ok(s) => {
+                        self.say(s, false);
+                        if self.set.guide && exported.is_some() && matches!(self.dialog, Dialog::None) {
+                            self.dialog = Dialog::Publish(exported);
+                        }
+                    }
                     Err(e) => self.say(e, true),
                 }
             }

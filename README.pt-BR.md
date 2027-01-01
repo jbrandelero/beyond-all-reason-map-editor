@@ -37,6 +37,17 @@ Os programas não têm assinatura digital. No Windows, escolha **Mais informaç�
 3. Abra **Pathing** e confira se os veículos chegam a todas as bases.
 4. Clique em **Export .sd7**. A lista mostra o que ainda falta. Se o BAR estiver instalado na pasta padrão, **Install in BAR** coloca o mapa direto no jogo.
 
+## Jogue online
+
+O Skirmish aceita qualquer mapa da sua pasta, mas as salas online só oferecem mapas que a equipe do BAR adicionou ao jogo. Para colocar o seu:
+
+1. Jogue uma partida completa nele no Skirmish e passe pela [lista de verificação](https://www.beyondallreason.info/guide/map-checklist).
+2. Entre no **[Discord do BAR](https://discord.gg/beyond-all-reason)**, abra o canal **#mapping**, crie um tópico para o seu mapa e anexe o `.sd7`.
+3. Marque **@mapper** no tópico e melhore o mapa com as opiniões.
+4. Quando estiver pronto, peça ali a revisão formal e anexe o `.sd7` final. Dois revisores precisam aprovar. Veja [como funciona a revisão](https://www.beyondallreason.info/guide/map-reviews-process).
+
+O editor mostra esses passos depois de cada exportação e em **Help → Publish your map in BAR**.
+
 ## O que ele faz
 
 | | |
@@ -96,7 +107,6 @@ Você também pode arrastar qualquer um deles para a janela. O mapa exportado co
 - O lobby do BAR tira as áreas iniciais do próprio banco de mapas. As áreas que você desenha vão no mapa como referência para esse cadastro.
 - As árvores, rochas e cristais do jogo aparecem como formas simples no editor. Os modelos importados aparecem como são.
 - Antes de enviar um mapa, leia a [lista de verificação do BAR](https://www.beyondallreason.info/guide/map-checklist).
-- **Jogar com amigos:** o Skirmish aceita qualquer mapa da sua pasta. As salas online só oferecem mapas que estão no banco de dados do BAR, então um mapa novo precisa passar antes pela [revisão de mapas do BAR](https://www.beyondallreason.info/guide/map-reviews-process).
 - **Jogadores de IA:** a BARbarian não precisa de nada especial no mapa. Ela usa os pontos de metal que o jogo encontra, que são os que você coloca, e começa dentro da área de início do time dela. Nada no código dela evita lava, então ela pode entrar nela.
 
 ## Sem abrir a janela

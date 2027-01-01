@@ -39,6 +39,17 @@ Los programas no están firmados. En Windows, elige **Más información → Ejec
 
 Para ver la interfaz en español, elige **ES** en la barra superior.
 
+## Juega en línea
+
+Skirmish acepta cualquier mapa de tu carpeta, pero las salas en línea solo ofrecen mapas que el equipo de BAR ha añadido al juego. Para incluir el tuyo:
+
+1. Juega en él una partida completa en Skirmish y repasa la [lista de control](https://www.beyondallreason.info/guide/map-checklist).
+2. Entra en el **[Discord de BAR](https://discord.gg/beyond-all-reason)**, abre el canal **#mapping**, crea un hilo para tu mapa y adjunta el `.sd7`.
+3. Menciona a **@mapper** en el hilo y mejora el mapa con las opiniones.
+4. Cuando esté listo, pide allí la revisión formal y adjunta el `.sd7` final. Dos revisores deben aprobarlo. Mira [cómo funciona la revisión](https://www.beyondallreason.info/guide/map-reviews-process).
+
+El editor muestra estos pasos después de cada exportación y en **Ayuda → Publicar tu mapa en BAR**.
+
 ## Qué hace
 
 | | |
@@ -98,7 +109,6 @@ También puedes soltar cualquiera de ellos en la ventana. El mapa exportado cont
 - El lobby de BAR toma las áreas de inicio de su propia base de mapas. Las áreas que dibujas viajan en el mapa como referencia para ese registro.
 - Los árboles, rocas y cristales del juego se ven como formas sencillas en el editor. Los modelos importados se ven tal como son.
 - Antes de enviar un mapa, lee la [lista de control de BAR](https://www.beyondallreason.info/guide/map-checklist).
-- **Jugar con amigos:** Skirmish acepta cualquier mapa de tu carpeta. Las salas en línea solo ofrecen mapas que están en la base de datos de BAR, así que un mapa nuevo necesita pasar antes por la [revisión de mapas de BAR](https://www.beyondallreason.info/guide/map-reviews-process).
 - **Jugadores de IA:** BARbarian no necesita nada especial en el mapa. Usa los puntos de metal que encuentra el juego, que son los que tú colocas, y empieza dentro de la zona de inicio de su equipo. Nada en su código evita la lava, así que puede meterse en ella.
 
 ## Sin abrir la ventana

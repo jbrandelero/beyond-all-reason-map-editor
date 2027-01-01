@@ -37,6 +37,17 @@ The programs are not signed. On Windows, choose **More info → Run anyway** the
 3. Open **Pathing** and check that vehicles reach every base.
 4. Press **Export .sd7**. The checklist shows what still needs work. If BAR is installed in its usual folder, **Install in BAR** puts the map straight into the game.
 
+## Play it online
+
+Skirmish takes any map in your folder, but online rooms only offer maps that the BAR team has added to the game. To get yours in:
+
+1. Play a full match on it in Skirmish and go through the [map checklist](https://www.beyondallreason.info/guide/map-checklist).
+2. Join the **[BAR Discord](https://discord.gg/beyond-all-reason)**, open the **#mapping** channel, create a thread for your map and attach the `.sd7`.
+3. Ping **@mapper** in the thread and improve the map with the feedback.
+4. When it is ready, ask for a formal review there and attach the final `.sd7`. Two reviewers must approve it. See [how the review works](https://www.beyondallreason.info/guide/map-reviews-process).
+
+The editor shows these steps after each export, and under **Help → Publish your map in BAR**.
+
 ## What it does
 
 | | |
@@ -96,7 +107,6 @@ You can also drop any of these onto the window. An exported map contains the `.s
 - BAR's lobby takes start boxes from its own map database. The boxes you draw travel in the map as a reference for that entry.
 - The trees, rocks and crystals of the game appear as simple shapes in the editor. Imported models show their real look.
 - Before you submit a map, read the [BAR map checklist](https://www.beyondallreason.info/guide/map-checklist).
-- **Playing with friends:** Skirmish takes any map in your folder. Online rooms only offer maps that are in BAR's own database, so a new map needs the [BAR map review](https://www.beyondallreason.info/guide/map-reviews-process) first.
 - **AI players:** BARbarian needs nothing special from a map. It uses the metal spots the game finds, which are the ones you place, and starts inside its team's start box. Nothing in its code avoids lava, so it may walk into it.
 
 ## Without the window

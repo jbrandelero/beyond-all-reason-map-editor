@@ -33,6 +33,21 @@ fn buttons(ui: &mut Ui, back: (&str, &str), go: Option<(&str, &str)>) -> (bool, 
     out
 }
 
+const DISCORD: &str = "https://discord.gg/beyond-all-reason";
+
+/// Opens the file manager where the file is.
+fn show_file(f: &std::path::Path) {
+    use std::process::Command;
+    let dir = f.parent().unwrap_or(f);
+    let _ = if cfg!(windows) {
+        Command::new("explorer").arg(dir).spawn()
+    } else if cfg!(target_os = "macos") {
+        Command::new("open").arg("-R").arg(f).spawn()
+    } else {
+        Command::new("xdg-open").arg(dir).spawn()
+    };
+}
+
 /// Who pays for the work: one block that opens their site.
 fn sponsor(ui: &mut Ui, logo: &TextureHandle) {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::click());
@@ -61,6 +76,7 @@ impl App {
             Dialog::Resize { sx, sz, stretch } => self.d_resize(ctx, sx, sz, stretch),
             Dialog::Keys => self.d_keys(ctx),
             Dialog::About => self.d_about(ctx),
+            Dialog::Publish(p) => self.d_publish(ctx, p.as_deref()),
             Dialog::Discard(a) => self.d_discard(ctx, a.clone()),
             Dialog::Recover => self.d_recover(ctx),
             Dialog::Heights { img, lo, hi } => self.d_heights(ctx, img.clone(), lo, hi),
@@ -303,6 +319,66 @@ impl App {
             note(ui, t("Free and open source, under the GPL. An independent project, not affiliated with the Beyond All Reason team."));
             buttons(ui, ("check", t("Done")), None)
         });
+        !(done || close)
+    }
+
+    /// The way into the online rooms, which only offer maps that the BAR team has added.
+    fn d_publish(&mut self, ctx: &Context, file: Option<&std::path::Path>) -> bool {
+        let head = if file.is_some() { t("Your map is ready") } else { t("Publish your map in BAR") };
+        let ((done, _), close) = modal(ctx, "publish", head, 580.0, |ui| {
+            if let Some(f) = file {
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if button(ui, "open", t("Show the file"), Kind::Plain).clicked() {
+                            show_file(f);
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(f.display().to_string()).monospace().color(SOFT)).truncate()).on_hover_text(f.display().to_string()));
+                    });
+                });
+                ui.add_space(8.0);
+            }
+            ui.add(Label::new(t("You can play it in Skirmish right away. Online rooms only offer maps that the BAR team has added to the game, so ask for a review on their Discord:")).wrap());
+            ui.add_space(8.0);
+            for (i, (name, about)) in [
+                (t("Play it in Skirmish"), t("Put the .sd7 in the maps folder of BAR, play a full match, and go through the map checklist.")),
+                (t("Open a thread in #mapping"), t("Join the BAR Discord, open the #mapping channel, create a thread for your map and attach the .sd7.")),
+                (t("Ask for feedback"), t("Ping @mapper in the thread, so that experienced map makers look at it. Improve the map with what they say.")),
+                (t("Ask for the formal review"), t("When the map is ready, say so in the thread and attach the final .sd7. Two reviewers must approve it.")),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ui.horizontal_top(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::hover());
+                    let c = pos2(r.left() + 13.0, r.top() + 14.0);
+                    ui.painter().circle(c, 13.0, PICKED, Stroke::new(1.0, ACCENT));
+                    ui.painter().text(c, Align2::CENTER_CENTER, i + 1, bold(14.0), TEXT);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(RichText::new(name).font(bold(14.5)));
+                        note(ui, about);
+                    });
+                });
+                ui.add_space(5.0);
+            }
+            ui.add_space(4.0);
+            let w = ui.available_width();
+            if button_w(ui, "globe", t("Open the BAR Discord"), Kind::Main, w).on_hover_text(DISCORD).clicked() {
+                ctx.open_url(OpenUrl::new_tab(DISCORD));
+            }
+            if wide(ui, "check", t("BAR map checklist")).clicked() {
+                ctx.open_url(OpenUrl::new_tab("https://www.beyondallreason.info/guide/map-checklist"));
+            }
+            if wide(ui, "info", t("How the review works")).clicked() {
+                ctx.open_url(OpenUrl::new_tab("https://www.beyondallreason.info/guide/map-reviews-process"));
+            }
+            ui.add_space(6.0);
+            check(ui, t("Show this after each export"), &mut self.set.guide);
+            buttons(ui, ("check", t("Done")), None)
+        });
+        if done || close {
+            self.save_settings();
+        }
         !(done || close)
     }
 

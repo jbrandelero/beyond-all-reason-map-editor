@@ -161,6 +161,9 @@ impl App {
                 if item(ui, "check", t("BAR map checklist"), "") {
                     ctx.open_url(OpenUrl::new_tab("https://www.beyondallreason.info/guide/map-checklist"));
                 }
+                if item(ui, "export", t("Publish your map in BAR"), "") {
+                    self.dialog = Dialog::Publish(None);
+                }
                 ui.separator();
                 if item(ui, "info", t("About Cartograph"), "") {
                     self.dialog = Dialog::About;
