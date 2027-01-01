@@ -1,0 +1,4 @@
+target/
+*.barmap
+*.sd7
+.DS_Store

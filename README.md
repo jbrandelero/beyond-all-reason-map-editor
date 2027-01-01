@@ -1,1 +1,133 @@
-# beyond-all-reason-map-editor
+<div align="center">
+
+<img src="assets/icon.png" width="96" alt="">
+
+# Cartograph
+
+A map editor for [Beyond All Reason](https://www.beyondallreason.info), in one program.<br>Shape the ground, place metal and bases, test the routes, and export a finished `.sd7`.
+
+[![Build](https://github.com/jbrandelero/beyond-all-reason-map-editor/actions/workflows/build.yml/badge.svg)](https://github.com/jbrandelero/beyond-all-reason-map-editor/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/jbrandelero/beyond-all-reason-map-editor?color=ff8a3d)](https://github.com/jbrandelero/beyond-all-reason-map-editor/releases/latest)
+[![GPL v2+](https://img.shields.io/badge/license-GPL--2.0--or--later-4f9be0)](LICENSE)
+
+**English** · [Português](README.pt-BR.md) · [Español](README.es.md)
+
+<img src="docs/editor.png" alt="The editor with a generated valley map in 3D">
+
+</div>
+
+Making a BAR map usually takes several tools: one for the terrain, one for painting, one for compiling, and a text editor for the settings. Cartograph does all of it in one window, and the symmetry you choose applies to everything you do. It runs on Windows, Linux and macOS, in English and Spanish.
+
+## Download
+
+| | |
+|---|---|
+| **Windows** | `windows-x64.zip` |
+| **Linux** | `linux-x64.tar.gz` |
+| **macOS, Apple Silicon** | `macos-arm64.zip` |
+| **macOS, Intel** | `macos-x64.zip` |
+
+**[Get the latest version](https://github.com/jbrandelero/beyond-all-reason-map-editor/releases/latest)**. Unpack it and start `bar-map-editor`. There is nothing to install. It needs OpenGL 3.3.
+
+The programs are not signed. On Windows, choose **More info → Run anyway** the first time. On macOS, try to open the app once, then allow it under **System Settings → Privacy & Security**.
+
+## Your first map
+
+1. Press **New map**, pick a size and a landform, and press **Generate map**. You get terrain, bases, metal, vents, trees and grass, all balanced.
+2. Change what you like. The left mouse button uses the tool, the right one turns the camera, and the wheel zooms.
+3. Open **Pathing** and check that vehicles reach every base.
+4. Press **Export .sd7**. The checklist shows what still needs work. If BAR is installed in its usual folder, **Install in BAR** puts the map straight into the game.
+
+## What it does
+
+| | |
+|---|---|
+| **Terrain** | Raise, lower, smooth, flatten, ramp, noise, terrace, erode, and stamps, including your own grey images |
+| **Generate** | Valleys, islands, canyons, plateaus, craters or flat ground, with rain erosion. Passages are opened until every base is connected |
+| **Texture** | Four layers that follow slope and height, plus hand painting. Your own colors, tiling pictures, or a finished texture |
+| **Metal** | Spots and geo vents, with the income of each one. Place by hand or spread them evenly |
+| **Features** | Trees, rocks and crystals that ship with the game. Import your own `.glb`, `.gltf`, `.obj` or `.s3o` models, or reuse the ones in another map |
+| **Starts** | Positions and start boxes for up to 16 teams |
+| **Types and grass** | Movement speed by ground type, and grass density |
+| **Environment** | Sun, fog, wind, tide, water, lava and skybox, with six presets |
+| **Pathing** | Where vehicles, bots and all-terrain units can go, and the shortest route between two points |
+
+Mirror, rotation, four-corner and diagonal symmetry work in every mode. Everything can be undone, and an automatic copy protects unsaved work.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/features.png" alt="Features, with an imported tree"><br>Features, with an imported tree</td>
+<td width="50%"><img src="docs/pathing.png" alt="Testing a route for vehicles"><br>Testing a route for vehicles</td>
+</tr>
+<tr>
+<td><img src="docs/environment.png" alt="The lava preset"><br>The lava preset</td>
+<td><img src="docs/about.png" alt="Version and links"><br>Version and links</td>
+</tr>
+</table>
+
+## Files
+
+| | Opens | Saves |
+|---|:-:|:-:|
+| `.barmap` project | ✓ | ✓ |
+| `.sd7` map | ✓ | ✓ |
+| `.smf` with its `.smt` | ✓ | |
+| Heightmap, texture, metal, type and grass images | ✓ | ✓ |
+| `.glb` `.gltf` `.obj` `.s3o` models | ✓ | |
+
+You can also drop any of these onto the window. An exported map contains the `.smf` and `.smt`, normal, specular and splat maps, four detail textures, grass, start boxes, lava settings and `mapinfo.lua`.
+
+## Shortcuts
+
+| | |
+|---|---|
+| Right drag / middle drag / wheel | Turn / move / zoom |
+| `WASD` | Move the camera |
+| `Ctrl` + wheel, or `[` `]` | Brush radius |
+| `Shift` + wheel | Brush strength |
+| `1` to `0` | Modes, top to bottom |
+| `V` | 3D or top view |
+| `Alt` + click | Flatten: take the height under the pointer |
+| `F1` | The full list |
+
+## Good to know
+
+- Exported maps were loaded in the Spring 106 engine, the ancestor of BAR's Recoil, and read back with BAR's own map converter. Play your map in BAR before you publish it.
+- Opening an `.sd7` keeps its terrain, texture, metal, features, models, starts and main settings. Scripts and extra files of the original map are not carried over.
+- BAR's lobby takes start boxes from its own map database. The boxes you draw travel in the map as a reference for that entry.
+- The trees, rocks and crystals of the game appear as simple shapes in the editor. Imported models show their real look.
+- Before you submit a map, read the [BAR map checklist](https://www.beyondallreason.info/guide/map-checklist).
+
+## Without the window
+
+```sh
+bar-map-editor generate valley.sd7 --style valleys --size 12x12 --seed 7 --players 4 --name "Valley"
+bar-map-editor check valley.sd7
+bar-map-editor export valley.barmap valley.sd7
+```
+
+## Build from source
+
+```sh
+git clone https://github.com/jbrandelero/beyond-all-reason-map-editor
+cd beyond-all-reason-map-editor
+cargo run --release
+```
+
+You need a current [Rust](https://rustup.rs) and nothing else.
+
+`cargo test` runs the format round trips, the fairness checks on generated maps, and the translation check. The code lives in `src`: `doc.rs` is the map, `terrain.rs` the brushes and generator, `bake.rs` the texture, `smf.rs` and `files.rs` the formats, `render.rs` the 3D view, and `app.rs`, `panels.rs` and `dialogs.rs` the interface.
+
+### Add a language
+
+Copy [`lang/es.json`](lang/es.json), translate the right-hand side, and save it as, say, `lang/de.json` in a folder named `lang` next to the program. It appears in the language menu on the next start. Pull requests with new languages are welcome.
+
+### Releases
+
+Every push is tested and built for all four platforms. To publish a release, raise `version` in `Cargo.toml` and push to `main`. GitHub Actions does the rest.
+
+## License
+
+[GPL v2](LICENSE) or any later version. The fonts Barlow and B612 Mono are under the SIL Open Font License.
+
+This is an independent project and is not affiliated with the Beyond All Reason team. The map format follows the [Recoil engine](https://github.com/beyond-all-reason/RecoilEngine) source, and the workflow follows the [BAR mapmaking guide](https://www.beyondallreason.info/guide/mapmaking-resources).

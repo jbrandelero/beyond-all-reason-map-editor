@@ -1,0 +1,35 @@
+[package]
+name = "bar-map-editor"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A map editor for Beyond All Reason"
+repository = "https://github.com/jbrandelero/beyond-all-reason-map-editor"
+license = "GPL-2.0-or-later"
+default-run = "bar-map-editor"
+
+[dependencies]
+bytemuck = "1.25.2"
+eframe = { version = "0.38.1", default-features = false, features = ["glow","x11","default_fonts"] }
+egui = "0.38.1"
+glam = { version = "0.34.4", features = ["serde"] }
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "tga", "tiff", "dds"] }
+rayon = "1.12.0"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+sevenz-rust2 = "0.30.0"
+texpresso = "2.0.2"
+
+[target."cfg(windows)".build-dependencies]
+winresource = "0.1.34"
+
+[profile.dev]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

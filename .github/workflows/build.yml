@@ -1,0 +1,109 @@
+# Tests and builds every push and pull request. When main carries a version in
+# Cargo.toml that has no release yet, it also publishes that release.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked
+      - run: cargo test --locked
+      - name: Generate and check a map
+        run: |
+          cargo run --locked -- generate demo.sd7 --size 8x8 --players 2 --name "Demo"
+          cargo run --locked -- check demo.sd7
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x64 }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: linux-x64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: macos-arm64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: macos-x64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          name=bar-map-editor-$version-${{ matrix.name }}
+          bin=target/${{ matrix.target }}/release/bar-map-editor
+          mkdir -p dist "$name"
+          cp LICENSE README*.md "$name"
+          case "${{ matrix.name }}" in
+            windows-*)
+              cp "$bin.exe" "$name"
+              7z a "dist/$name.zip" "$name" ;;
+            linux-*)
+              cp "$bin" packaging/bar-map-editor.desktop "$name"
+              cp assets/icon.png "$name/bar-map-editor.png"
+              tar czf "dist/$name.tar.gz" "$name" ;;
+            macos-*)
+              app="$name/Cartograph.app/Contents"
+              mkdir -p "$app/MacOS" "$app/Resources"
+              cp "$bin" "$app/MacOS/"
+              sed "s/@VERSION@/$version/" packaging/Info.plist > "$app/Info.plist"
+              sips -s format icns assets/icon.png --out "$app/Resources/icon.icns"
+              codesign --force --deep -s - "$name/Cartograph.app"
+              ditto -c -k --keepParent "$name" "dist/$name.zip" ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [test, build]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish when the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is already out. Raise the version in Cargo.toml to publish again."
+            exit 0
+          fi
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "Cartograph $version" --generate-notes

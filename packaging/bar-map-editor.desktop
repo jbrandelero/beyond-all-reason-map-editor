@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cartograph
+Comment=A map editor for Beyond All Reason
+Comment[es]=Un editor de mapas para Beyond All Reason
+Comment[pt_BR]=Um editor de mapas para Beyond All Reason
+Exec=bar-map-editor %F
+Icon=bar-map-editor
+Categories=Game;Graphics;3DGraphics;
+StartupWMClass=bar-map-editor

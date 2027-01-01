@@ -1,0 +1,161 @@
+//! Round trips through the formats, and the rules maps must follow.
+
+use crate::doc::*;
+use crate::sym::Sym;
+use crate::terrain::{self, GenParams};
+use crate::{check, files, undo::History};
+use glam::vec2;
+
+fn map(style: usize, sym: Sym, sx: usize, sz: usize) -> Doc {
+    let mut d = Doc::new("Test Map", sx, sz);
+    d.meta.sym = sym;
+    terrain::generate(&mut d, &GenParams { style, drops: 20_000, players: 2, ..Default::default() });
+    d
+}
+
+fn tmp(n: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("bar-map-editor-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d.join(n)
+}
+
+#[test]
+fn archive_round_trip() {
+    let mut d = map(0, Sym::Rot180, 4, 6);
+    d.meta.features[0].scale = 1.5;
+    d.meta.spots[0].value = 3.0;
+    d.meta.author = "Ana \"A\"".into();
+    let p = tmp("a.sd7");
+    let names = files::export_sd7(&d, &p, &files::ExportOpts { detail: 256, ..Default::default() }, &|_| ()).unwrap();
+    assert!(names.contains(&"mapinfo.lua".to_string()) && names.contains(&"maps/test_map_1.0.smt".to_string()));
+    let b = files::open(&p).unwrap();
+    assert_eq!((b.meta.sx, b.meta.sz), (4, 6));
+    assert_eq!((b.meta.name.as_str(), b.meta.version.as_str(), b.meta.author.as_str()), ("Test Map", "1.0", "Ana \"A\""));
+    let worst = d.h.iter().zip(&b.h).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(worst < 0.02, "heights differ by {worst}");
+    assert_eq!((&d.types, &d.grass), (&b.types, &b.grass));
+    assert_eq!(d.meta.features.len(), b.meta.features.len());
+    assert_eq!(d.meta.geos.len(), b.meta.geos.len());
+    assert_eq!(d.meta.starts.len(), b.meta.starts.len());
+    assert!(b.meta.features.iter().any(|f| f.scale == 1.5));
+    for s in &d.meta.spots {
+        assert!(b.meta.spots.iter().any(|t| t.p.distance(s.p) < 1.0 && (t.value - s.value).abs() < 0.05), "spot at {} lost", s.p);
+    }
+    let sun = (d.meta.env.sun_azimuth - b.meta.env.sun_azimuth).abs() + (d.meta.env.sun_height - b.meta.env.sun_height).abs();
+    assert!(sun < 1.5, "the sun moved");
+    assert!(b.assets.diffuse.is_some());
+}
+
+#[test]
+fn project_round_trip() {
+    let mut d = map(1, Sym::MirrorX, 4, 4);
+    d.paint[10] = [9, 8, 7, 6];
+    d.assets.layers[2] = Some(std::sync::Arc::new(image::RgbImage::from_pixel(4, 4, image::Rgb([1, 2, 3]))));
+    let p = tmp("b.barmap");
+    files::save_project(&d, &p).unwrap();
+    let b = files::open(&p).unwrap();
+    assert!(d.meta == b.meta && d.h == b.h && d.paint == b.paint && d.types == b.types && d.grass == b.grass);
+    assert_eq!(b.assets.layers[2].as_ref().unwrap().get_pixel(1, 1).0, [1, 2, 3]);
+}
+
+#[test]
+fn generated_maps_are_fair() {
+    for style in 0..6 {
+        for sym in [Sym::MirrorX, Sym::MirrorZ, Sym::Rot180, Sym::Quad] {
+            let d = map(style, sym, 8, 8);
+            let size = d.size();
+            for i in 0..200 {
+                let p = vec2((i * 37 % 4000) as f32, (i * 91 % 4000) as f32);
+                for x in sym.group() {
+                    let e = (d.height(p) - d.height(x.apply(p, size))).abs();
+                    assert!(e < 0.6, "style {style} {sym:?}: {e} at {p}");
+                }
+            }
+            let s = check::stats(&d);
+            let (lo, hi) = s.metal.iter().fold((f32::MAX, 0f32), |a, v| (a.0.min(*v), a.1.max(*v)));
+            assert!(!s.metal.is_empty() && hi - lo < 0.01, "style {style} {sym:?}: metal {:?}", s.metal);
+            let r = check::reach(&d, check::VEHICLE);
+            assert!(d.meta.starts.iter().all(|s| r.at(s.p)), "style {style} {sym:?}: a base is cut off");
+        }
+    }
+}
+
+#[test]
+fn undo_restores_everything() {
+    let mut d = map(3, Sym::None, 4, 4);
+    let mut h = History::new(&d);
+    let before = d.clone();
+    let b = terrain::Brush { radius: 300.0, strength: 1.0, falloff: 0.5, step: 20.0 };
+    terrain::brush_height(&mut d, terrain::Op::Raise, &b, &[vec2(900.0, 900.0)], 0, 0.0, 0.1);
+    d.meta.spots.pop();
+    d.types[5] = 2;
+    assert!(h.commit(&d));
+    assert!(!h.commit(&d));
+    let after = d.clone();
+    assert!(h.undo(&mut d));
+    assert!(d.h == before.h && d.meta == before.meta && d.types == before.types);
+    assert!(h.redo(&mut d));
+    assert!(d.h == after.h && d.meta == after.meta && d.types == after.types);
+    d = d.resized(6, 4, false);
+    h.commit(&d);
+    h.undo(&mut d);
+    assert!(d.h == after.h && d.meta.sx == 4);
+}
+
+#[test]
+fn damaged_files_are_refused() {
+    let d = map(5, Sym::None, 2, 2);
+    let p = tmp("c.sd7");
+    files::export_sd7(&d, &p, &files::ExportOpts { detail: 64, normal: false, specular: false, dnts: false }, &|_| ()).unwrap();
+    let whole = std::fs::read(&p).unwrap();
+    let q = tmp("d.sd7");
+    for n in [0, 10, whole.len() / 2, whole.len() - 1] {
+        std::fs::write(&q, &whole[..n]).unwrap();
+        assert!(files::open(&q).is_err());
+    }
+    let mut smf = b"spring map file\0".to_vec();
+    for v in [1i32, 0, 128, 128, 8, 8, 32, 0, 0, 80, 1 << 30, 7, -5, 80, 90, 1 << 20] {
+        smf.extend(v.to_le_bytes());
+    }
+    smf.resize(200_000, 1);
+    assert!(crate::smf::read(&smf, |_| None, (None, None), 1.0).is_err());
+}
+
+#[test]
+fn routes_respect_slopes() {
+    let mut d = Doc::new("Wall", 4, 4);
+    let w = d.mx() + 1;
+    for z in 0..w {
+        for x in 120..136 {
+            d.h[z * w + x] = 300.0;
+        }
+    }
+    let (a, b) = (vec2(200.0, 1000.0), vec2(1800.0, 1000.0));
+    assert!(check::route(&d, a, b, check::VEHICLE).is_none());
+    let b2 = terrain::Brush { radius: 200.0, strength: 1.0, falloff: 0.4, step: 20.0 };
+    terrain::ramp(&mut d, vec2(300.0, 1000.0), 60.0, vec2(1020.0, 1000.0), 300.0, &b2);
+    terrain::ramp(&mut d, vec2(1030.0, 1000.0), 300.0, vec2(1750.0, 1000.0), 60.0, &b2);
+    let (path, len) = check::route(&d, a, b, check::VEHICLE).unwrap();
+    assert!(path.len() > 10 && len >= 1590.0);
+}
+
+/// Slow: `cargo test -- --ignored`.
+#[test]
+#[ignore]
+fn many_seeds_connect() {
+    let mut bad = vec![];
+    for style in 0..6 {
+        for seed in 0..25 {
+            let sym = [Sym::Rot180, Sym::MirrorX, Sym::MirrorZ, Sym::Quad, Sym::Diagonal][seed as usize % 5];
+            let mut d = Doc::new("x", 10 + seed as usize % 4, 12);
+            d.meta.sym = sym;
+            terrain::generate(&mut d, &GenParams { style, seed, ..Default::default() });
+            let r = check::reach(&d, check::VEHICLE);
+            let n = d.meta.starts.iter().filter(|s| r.at(s.p)).count();
+            if n == 0 || n != d.meta.starts.len() || d.meta.spots.len() < 8 {
+                bad.push(format!("{}/{seed} {sym:?}: {n} of {}, {} spots", terrain::STYLES[style], d.meta.starts.len(), d.meta.spots.len()));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
