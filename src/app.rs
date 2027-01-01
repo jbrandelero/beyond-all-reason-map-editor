@@ -124,6 +124,8 @@ pub struct Gesture {
     pub grab: V2,
     pub active: bool,
     pub moved: bool,
+    /// Corner of a start box that is being dragged: box and corner.
+    pub corner: Option<(usize, usize)>,
 }
 
 pub enum Dialog {
@@ -196,6 +198,10 @@ pub struct App {
     /// Reclaim fields while working on features.
     pub fields_on: bool,
     pub team: usize,
+    /// Start boxes on show: 0 for the default ones, or a number of teams.
+    pub box_set: usize,
+    /// Corners of the polygon that is being drawn.
+    pub corners: Vec<V2>,
     pub kind: usize,
     pub grass: f32,
     pub unit: usize,
@@ -287,6 +293,8 @@ impl App {
             only_chosen: false,
             fields_on: true,
             team: 0,
+            box_set: 0,
+            corners: vec![],
             kind: 1,
             grass: 0.7,
             unit: 0,
@@ -368,6 +376,8 @@ impl App {
         self.route = [None; 2];
         self.path = None;
         self.team = 0;
+        self.box_set = 0;
+        self.corners.clear();
         self.refresh();
     }
 
@@ -902,8 +912,13 @@ impl App {
             }
         }
         if self.show.starts {
-            for b in &m.boxes {
-                self.area(p, &mvp, b.min, b.max, TEAMS[b.ally % 8]);
+            for b in m.boxes.iter().filter(|b| b.teams == self.box_set) {
+                self.area(p, &mvp, &b.ring(), true, TEAMS[b.ally % 8]);
+                if self.mode == Mode::Starts && self.tool[5] == 2 {
+                    for c in b.ring().iter().filter_map(|c| self.project(&mvp, *c, 6.0)) {
+                        p.rect_filled(Rect::from_center_size(c, Vec2::splat(9.0)), 1.0, TEAMS[b.ally % 8]);
+                    }
+                }
             }
             for (i, s) in m.starts.iter().enumerate() {
                 let Some(c) = self.project(&mvp, s.p, 2.0) else { continue };
@@ -930,11 +945,12 @@ impl App {
         }
     }
 
-    fn area(&self, p: &Painter, mvp: &glam::Mat4, a: V2, b: V2, col: Color32) {
-        let c = [a, glam::vec2(b.x, a.y), b, glam::vec2(a.x, b.y)];
-        for i in 0..4 {
-            let (u, v) = (c[i], c[(i + 1) % 4]);
-            let l: Vec<Pos2> = (0..=40).filter_map(|k| self.project(mvp, u.lerp(v, k as f32 / 40.0), 6.0)).collect();
+    /// A line along the ground, closed when `ring` is set.
+    fn area(&self, p: &Painter, mvp: &glam::Mat4, c: &[V2], ring: bool, col: Color32) {
+        for i in 0..c.len() - !ring as usize {
+            let (u, v) = (c[i], c[(i + 1) % c.len()]);
+            let n = ((u.distance(v) / 100.0) as usize).clamp(2, 40);
+            let l: Vec<Pos2> = (0..=n).filter_map(|k| self.project(mvp, u.lerp(v, k as f32 / n as f32), 6.0)).collect();
             p.line(l, Stroke::new(2.0, col));
         }
     }
@@ -969,11 +985,78 @@ impl App {
             }
         }
         if self.mode == Mode::Starts && tool == 1 && self.drag.active {
-            self.area(p, &mvp, self.drag.from.min(h), self.drag.from.max(h), TEAMS[self.team % 8]);
+            self.area(p, &mvp, &StartBox::rect(self.drag.from, h, 0, 0).ring(), true, TEAMS[self.team % 8]);
+        }
+        if self.mode == Mode::Starts && tool == 4 {
+            let col = TEAMS[self.team % 8];
+            let mut l = self.corners.clone();
+            let end = self.closes(h);
+            l.push(if end { l[0] } else { h });
+            self.area(p, &mvp, &l, false, col);
+            for (i, c) in l.iter().enumerate() {
+                if let Some(c) = self.project(&mvp, *c, 6.0) {
+                    p.circle_filled(c, if i == 0 && end { 8.0 } else { 4.5 }, col);
+                }
+            }
         }
     }
 
     // ------------------------------------------------------------ tools
+
+    /// Would a click here finish the polygon?
+    fn closes(&self, p: V2) -> bool {
+        self.corners.len() > 2 && self.corners[0].distance(p) < self.cams[self.top as usize].dist * 0.018 + 30.0
+    }
+
+    /// Ends the polygon and gives the box to the team, and its copies to the others.
+    pub fn close_polygon(&mut self) {
+        let b = StartBox::new(std::mem::take(&mut self.corners), self.team, self.box_set);
+        match b.filter(|b| b.poly.len() > 2 && (b.max - b.min).min_element() > 100.0) {
+            Some(b) => self.put_box(b),
+            None => self.say(t("The polygon is too small"), true),
+        }
+    }
+
+    fn put_box(&mut self, b: StartBox) {
+        let size = self.doc.size();
+        for (k, x) in self.doc.meta.sym.group().iter().enumerate() {
+            let c = StartBox { ally: self.team_on(b.ally, k), ..b.map(|p| x.apply(p, size)) };
+            self.doc.meta.boxes.retain(|o| o.ally != c.ally || o.teams != c.teams);
+            self.doc.meta.boxes.push(c);
+        }
+        self.touch(false);
+    }
+
+    /// Moves a corner of a box, and the same corner of its mirror images.
+    fn move_corner(&mut self, i: usize, j: usize, to: V2) {
+        let size = self.doc.size();
+        let to = to.clamp(V2::ZERO, size).round();
+        let Some(old) = self.doc.meta.boxes.get(i).cloned() else { return };
+        let mut ring = old.ring();
+        if ring[j] == to {
+            return;
+        }
+        let new = if old.poly.is_empty() {
+            StartBox::rect(ring[(j + 2) % 4], to, old.ally, old.teams)
+        } else {
+            ring[j] = to;
+            StartBox::new(ring, old.ally, old.teams).unwrap_or(old.clone())
+        };
+        if (new.max - new.min).min_element() < 100.0 {
+            return;
+        }
+        for x in self.doc.meta.sym.group() {
+            let was = old.map(|p| x.apply(p, size));
+            let twin = self.doc.meta.boxes.iter_mut().find(|b| b.teams == old.teams && b.poly.len() == old.poly.len() && b.min.distance(was.min) + b.max.distance(was.max) < 40.0);
+            if let Some(b) = twin {
+                *b = StartBox { ally: b.ally, ..new.map(|p| x.apply(p, size)) };
+            }
+        }
+        // a rectangle may have turned over: keep hold of the corner under the pointer
+        let now = self.doc.meta.boxes[i].ring();
+        self.drag.corner = (0..now.len()).min_by(|a, b| now[*a].distance(to).total_cmp(&now[*b].distance(to))).map(|j| (i, j));
+        self.touch(false);
+    }
 
     fn press(&mut self, p: V2, mods: Modifiers, dist: f32) {
         let tool = self.tool[self.mode as usize];
@@ -1010,6 +1093,14 @@ impl App {
                 self.drag.item = self.sel;
                 self.drag.grab = self.sel.and_then(|s| self.pos(s)).map_or(V2::ZERO, |q| q - p);
                 self.stale_items |= self.mode == Mode::Features;
+                if self.mode == Mode::Starts && self.sel.is_none() {
+                    let all = self.doc.meta.boxes.iter().enumerate().filter(|b| b.1.teams == self.box_set);
+                    let near = all.flat_map(|(i, b)| b.ring().into_iter().enumerate().map(move |(j, c)| (c.distance(p), i, j))).filter(|c| c.0 < reach * 1.5);
+                    self.drag.corner = near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|c| (c.1, c.2));
+                }
+            }
+            (Mode::Starts, 4) => {
+                if self.closes(p) { self.close_polygon() } else { self.corners.push(p.round()) }
             }
             (Mode::Metal, 3) | (Mode::Starts, 3) => {
                 if let Some(i) = self.nearest(p, reach) {
@@ -1017,9 +1108,8 @@ impl App {
                     self.stale_ground |= self.mode == Mode::Metal;
                     self.remove(l);
                 } else if self.mode == Mode::Starts {
-                    let hit = |b: &StartBox, q: V2| q.cmpge(b.min).all() && q.cmple(b.max).all();
-                    let c = self.copies(p);
-                    self.doc.meta.boxes.retain(|b| !c.iter().any(|q| hit(b, *q)));
+                    let (c, set) = (self.copies(p), self.box_set);
+                    self.doc.meta.boxes.retain(|b| b.teams != set || !c.iter().any(|q| b.contains(*q)));
                     self.touch(false);
                 }
             }
@@ -1125,6 +1215,9 @@ impl App {
                 }
             }
             _ => {
+                if let Some((i, j)) = self.drag.corner {
+                    return self.move_corner(i, j, p);
+                }
                 let Some(i) = self.drag.item else { return };
                 let mut q = p + self.drag.grab;
                 if matches!(i, Item::Spot(_)) {
@@ -1183,7 +1276,6 @@ impl App {
     }
 
     fn release(&mut self, p: V2) {
-        let size = self.doc.size();
         match (self.mode, self.tool[self.mode as usize]) {
             (Mode::Terrain, 4) if self.drag.from.distance(p) > 16.0 => {
                 let (ya, yc) = (self.drag.height, self.doc.height(p));
@@ -1195,13 +1287,7 @@ impl App {
             (Mode::Starts, 1) => {
                 let (a, b) = (self.drag.from.min(p), self.drag.from.max(p));
                 if (b - a).min_element() > 100.0 {
-                    for (k, x) in self.doc.meta.sym.group().iter().enumerate() {
-                        let ally = self.team_on(self.team, k);
-                        let (u, v) = (x.apply(a, size), x.apply(b, size));
-                        self.doc.meta.boxes.retain(|b| b.ally != ally);
-                        self.doc.meta.boxes.push(StartBox { min: u.min(v), max: u.max(v), ally });
-                    }
-                    self.touch(false);
+                    self.put_box(StartBox::rect(a, b, self.team, self.box_set));
                 }
             }
             (Mode::Metal, 2) if self.drag.moved => self.stale_ground = true,
@@ -1306,6 +1392,15 @@ impl App {
             let top = self.top;
             *self.cam() = Camera::home(s, top);
         }
+        if !self.corners.is_empty() {
+            if key(Modifiers::NONE, Key::Enter) {
+                self.close_polygon();
+            } else if key(Modifiers::NONE, Key::Backspace) || key(Modifiers::NONE, Key::Delete) {
+                self.corners.pop();
+            } else if key(Modifiers::NONE, Key::Escape) {
+                self.corners.clear();
+            }
+        }
         if (key(Modifiers::NONE, Key::Delete) || key(Modifiers::NONE, Key::Backspace))
             && let Some(i) = self.sel {
                 self.stale_ground |= matches!(i, Item::Spot(_) | Item::Geo(_));
@@ -1324,6 +1419,7 @@ impl App {
     pub fn set_mode(&mut self, m: Mode) {
         if self.mode != m {
             self.mode = m;
+            self.corners.clear();
             self.sel = None;
             self.stale_items = true;
             self.stale_aux = true;

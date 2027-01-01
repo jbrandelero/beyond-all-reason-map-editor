@@ -445,7 +445,7 @@ pub fn populate(doc: &mut Doc, g: &GenParams) {
     }
     pts.sort_by(|a, b| a.x.total_cmp(&b.x));
     doc.meta.starts = pts.into_iter().map(|p| Start { p, ally: 0 }).collect();
-    doc.meta.boxes = vec![StartBox { min: (lo - 0.05 * size).max(Vec2::ZERO), max: hi, ally: 0 }];
+    doc.meta.boxes = vec![StartBox::rect((lo - 0.05 * size).max(Vec2::ZERO), hi, 0, 0)];
     doc.symmetrize_items(sym);
 
     connect(doc);

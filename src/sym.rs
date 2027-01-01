@@ -149,10 +149,7 @@ impl Doc {
         let (starts, boxes) = (std::mem::take(&mut m.starts), std::mem::take(&mut m.boxes));
         for (k, x) in sym.group().iter().enumerate() {
             m.starts.extend(starts.iter().map(|s| Start { p: x.apply(s.p, size), ally: rank(s.ally) + k }));
-            m.boxes.extend(boxes.iter().map(|b| {
-                let (p, q) = (x.apply(b.min, size), x.apply(b.max, size));
-                StartBox { min: p.min(q), max: p.max(q), ally: rank(b.ally) + k }
-            }));
+            m.boxes.extend(boxes.iter().map(|b| StartBox { ally: rank(b.ally) + k, ..b.map(|p| x.apply(p, size)) }));
         }
     }
 }

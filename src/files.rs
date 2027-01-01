@@ -117,6 +117,7 @@ pub fn load_project(path: &Path) -> Res<Doc> {
         }
     }
     crate::models::repair(&mut pack);
+    pack.files.retain(|f| !(f.0.eq_ignore_ascii_case("features/geovent.lua") && f.1.starts_with(OLD_GEOVENT)));
     d.assets.pack = Arc::new(pack);
     if d.h.iter().any(|v| !v.is_finite()) {
         return Err("the heightmap is damaged".into());
@@ -264,29 +265,40 @@ pub fn mapinfo(doc: &Doc, base: &str, range: (f32, f32), sky: Option<&str>, o: &
     ]
 }
 
-const GEOVENT: &str = r#"-- Geothermal vent. Uses a rock model that ships with Beyond All Reason.
+/// The crack decal is the vent: no model, as on BAR's own maps. The texture ships with the game
+/// (features/geovent.lua there, by Moose).
+const GEOVENT: &str = r#"-- Geothermal vent: a crack in the ground that ships with Beyond All Reason.
 return {
 	geovent = {
 		description = "Geothermal Vent",
-		object = "rocks30/rocks30_def_01.s3o",
+		alwaysvisible = true,
 		blocking = false,
 		burnable = false,
 		flammable = false,
 		geothermal = true,
 		indestructible = true,
+		noselect = true,
 		reclaimable = false,
 		autoreclaimable = false,
 		energy = 0,
 		metal = 0,
 		damage = 40000,
-		footprintx = 4,
-		footprintz = 4,
+		footprintx = 0,
+		footprintz = 0,
+		height = 8,
 		upright = false,
 		hitdensity = 0,
-		customparams = { category = "geo" },
+		usebuildinggrounddecal = true,
+		buildinggrounddecaldecayspeed = 2.0,
+		buildinggrounddecaltype = "editor_geovent_crack.dds",
+		buildinggrounddecalsizex = 4,
+		buildinggrounddecalsizey = 4,
+		customparams = { category = "geo", randomrotate = "true" },
 	},
 }
 "#;
+/// Maps exported before 1.3 carry a vent with a rock on it.
+const OLD_GEOVENT: &[u8] = b"-- Geothermal vent. Uses a rock model that ships with Beyond All Reason.";
 
 /// Builds the .sd7. `progress` gets 0..1 and returns false to stop.
 pub fn export_sd7(doc: &Doc, path: &Path, o: &ExportOpts, progress: &(dyn Fn(f32) + Sync)) -> Res<Vec<String>> {
@@ -364,7 +376,7 @@ pub fn export_sd7(doc: &Doc, path: &Path, o: &ExportOpts, progress: &(dyn Fn(f32
                 p.bytes("mapconfig/featureplacer/set.lua", set.file("Scaled features").as_bytes())?;
             }
             if !doc.meta.boxes.is_empty() {
-                p.bytes("mapconfig/map_startboxes.lua", startboxes(doc).file("Start boxes on a 0-200 grid, by number of teams").as_bytes())?;
+                p.bytes("mapconfig/map_startboxes.lua", crate::boxes::write(doc).file("Start boxes on a 0-200 grid, by number of teams").as_bytes())?;
             }
             let e = &doc.meta.env;
             if e.lava {
@@ -380,17 +392,6 @@ pub fn export_sd7(doc: &Doc, path: &Path, o: &ExportOpts, progress: &(dyn Fn(f32
     })();
     let _ = std::fs::remove_file(&tmp);
     made
-}
-
-pub fn startboxes(doc: &Doc) -> Val {
-    let s = doc.size() / 200.0;
-    let mut b: Vec<&StartBox> = doc.meta.boxes.iter().collect();
-    b.sort_by_key(|b| b.ally);
-    let boxes = list(b.iter().map(|b| {
-        let pt = |p: Vec2| tab![x: (p.x / s.x).round().clamp(0.0, 200.0), y: (p.y / s.y).round().clamp(0.0, 200.0)];
-        tab![poly: list([pt(b.min), pt(b.max)])]
-    }));
-    Val::Table(vec![(b.len().to_string(), tab![startboxes: boxes])])
 }
 
 /// 8-bit uncompressed TGA; the game reads its first row as the north edge.
@@ -458,7 +459,7 @@ fn import_sd7(path: &Path) -> Res<Doc> {
     let names: Vec<String> = r.archive().files.iter().map(|f| f.name().replace('\\', "/")).collect();
     let want = |n: &str| {
         let l = n.to_lowercase();
-        l == "mapinfo.lua" || l.ends_with(".smf") || l.ends_with(".smt") || l == "mapconfig/map_metal_layout.lua" || l == "mapconfig/featureplacer/set.lua" || l == "mapconfig/lava.lua" || carried(&l)
+        l == "mapinfo.lua" || l.ends_with(".smf") || l.ends_with(".smt") || l == "mapconfig/map_metal_layout.lua" || l == "mapconfig/featureplacer/set.lua" || l == "mapconfig/lava.lua" || l == "mapconfig/map_startboxes.lua" || carried(&l)
     };
     if !names.iter().any(|n| n.to_lowercase().ends_with(".smf")) {
         return Err("there is no .smf map inside this archive".into());
@@ -495,6 +496,7 @@ fn import_sd7(path: &Path) -> Res<Doc> {
         (num(s, "minheight"), num(s, "maxheight")),
         max_metal,
     )?;
+    let size = d.size();
     let m = &mut d.meta;
     let text = |k: &str| info.get(k).str().map(|s| s.to_string());
     m.version = text("version").unwrap_or_default();
@@ -590,6 +592,21 @@ fn import_sd7(path: &Path) -> Res<Doc> {
         m.env.skybox = Some(n);
     }
     let used: Vec<String> = m.features.iter().map(|f| f.name.clone()).collect();
+    let title = info.get("name").str().map_or_else(|| m.name.clone(), |n| if n.contains(m.version.as_str()) { n.into() } else { format!("{n} {}", m.version) });
+    m.boxes = crate::boxes::read(&table("mapconfig/map_startboxes.lua"), size);
+    if m.boxes.is_empty() {
+        m.boxes = crate::boxes::known(&title, size);
+    }
+    // positions without a team go to the box they stand in
+    if let Val::Table(t) = info.get("teams")
+        && t.iter().all(|t| t.1.get("allyteam").num().is_none()) {
+            for s in &mut m.starts {
+                if let Some(b) = m.boxes.iter().find(|b| b.teams == 0 && b.contains(s.p)) {
+                    s.ally = b.ally;
+                }
+            }
+        }
+    got.retain(|g| !(g.0.eq_ignore_ascii_case("features/geovent.lua") && g.1.starts_with(OLD_GEOVENT)));
     let keep = |n: &str| {
         let l = n.to_lowercase();
         carried(&l) && (!l.starts_with("maps/") || m.env.skybox.as_deref() == Some(n))
@@ -597,7 +614,6 @@ fn import_sd7(path: &Path) -> Res<Doc> {
     let mut pack = Pack::default();
     crate::models::merge(&mut pack, got.iter().filter(|g| keep(&g.0)).cloned().collect(), &used);
     d.assets.pack = Arc::new(pack);
-    let size = d.size();
     let ok = |p: &Vec2| p.is_finite() && p.cmpge(Vec2::ZERO).all() && p.cmple(size).all();
     d.meta.starts.retain(|s| ok(&s.p));
     d.meta.features.retain(|s| ok(&s.p));

@@ -823,12 +823,47 @@ impl App {
     }
 
     fn p_starts(&mut self, ui: &mut Ui) {
-        self.pick_tool(ui, &[("starts", t("Position")), ("area", t("Start box")), ("move", t("Select")), ("erase", t("Erase"))]);
+        if self.pick_tool(ui, &[("starts", t("Position")), ("area", t("Start box")), ("move", t("Select")), ("erase", t("Erase")), ("polygon", t("Polygon box"))]).is_some() {
+            self.corners.clear();
+        }
+        match self.tool[5] {
+            2 => note(ui, t("Drag positions, or the corners of a start box.")),
+            4 => note(ui, t("Click the corners one by one and close the shape on the first one, or press Enter. Backspace takes the last corner back.")),
+            _ => {}
+        }
+        head(ui, t("Start boxes"));
+        let name = |n: usize| if n == 0 { t("Default").to_string() } else { format!("{n} {}", t("teams")) };
+        let have = |n: usize| self.doc.meta.boxes.iter().any(|b| b.teams == n);
+        let mut set = self.box_set;
+        ui.horizontal(|ui| {
+            ui.label(t("Games with"));
+            ComboBox::from_id_salt("box-set").selected_text(name(set)).show_ui(ui, |ui| {
+                let more: std::collections::BTreeSet<usize> = self.doc.meta.boxes.iter().map(|b| b.teams).filter(|n| *n > 16).collect();
+                for n in std::iter::once(0).chain(2..=16).chain(more) {
+                    let l = if have(n) { format!("{}  •", name(n)) } else { name(n) };
+                    ui.selectable_value(&mut set, n, l);
+                }
+            });
+        });
+        if set != self.box_set {
+            self.box_set = set;
+            self.corners.clear();
+        }
+        if set == 0 {
+            note(ui, t("The default boxes serve every game that has no boxes of its own number of teams."));
+        } else if !have(set) {
+            note(ui, t("No boxes of their own yet: these games use the default ones."));
+            if have(0) && wide(ui, "new", t("Start from the default boxes")).clicked() {
+                let b: Vec<StartBox> = self.doc.meta.boxes.iter().filter(|b| b.teams == 0).map(|b| StartBox { teams: set, ..b.clone() }).collect();
+                self.doc.meta.boxes.extend(b);
+                self.touch(false);
+            }
+        }
         head(ui, t("Teams"));
-        let n = check::allies(&self.doc).max(self.doc.meta.boxes.iter().map(|b| b.ally + 1).max().unwrap_or(0)).max(2).max(self.team + 1);
+        let n = check::allies(&self.doc).max(self.doc.meta.boxes.iter().map(|b| b.ally + 1).max().unwrap_or(0)).max(2).max(self.team + 1).max(self.box_set);
         for k in 0..n {
             let c = self.doc.meta.starts.iter().filter(|s| s.ally == k).count();
-            let has = self.doc.meta.boxes.iter().any(|b| b.ally == k);
+            let has = self.doc.meta.boxes.iter().any(|b| b.ally == k && b.teams == self.box_set);
             ui.horizontal(|ui| {
                 swatch(ui, TEAMS[k % 8]);
                 if ui.selectable_label(self.team == k, format!("{} {}", t("Team"), k + 1)).clicked() {

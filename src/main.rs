@@ -2,6 +2,7 @@
 
 mod app;
 mod bake;
+mod boxes;
 mod check;
 mod dialogs;
 mod doc;

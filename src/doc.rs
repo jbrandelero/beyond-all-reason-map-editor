@@ -34,9 +34,16 @@ pub struct Start {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
 pub struct StartBox {
+    /// What the box covers; a polygon keeps its bounds here.
     pub min: Vec2,
     pub max: Vec2,
     pub ally: usize,
+    /// Only for games with this many teams; 0 is the default arrangement.
+    #[serde(default)]
+    pub teams: usize,
+    /// Corners of a polygon; empty for a rectangle.
+    #[serde(default)]
+    pub poly: Vec<Vec2>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
@@ -408,7 +415,7 @@ impl Doc {
         m.geos.iter_mut().for_each(|s| *s = fwd(*s));
         m.features.iter_mut().for_each(|s| s.p = fwd(s.p));
         m.starts.iter_mut().for_each(|s| s.p = fwd(s.p));
-        m.boxes.iter_mut().for_each(|b| (b.min, b.max) = (fwd(b.min).clamp(Vec2::ZERO, to), fwd(b.max).clamp(Vec2::ZERO, to)));
+        m.boxes.iter_mut().for_each(|b| *b = b.map(|p| fwd(p).clamp(Vec2::ZERO, to)));
         let ok = |p: Vec2| p.cmpge(Vec2::splat(8.0)).all() && p.cmple(to - 8.0).all();
         m.spots.retain(|s| ok(s.p));
         m.geos.retain(|s| ok(*s));
