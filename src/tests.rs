@@ -159,3 +159,27 @@ fn many_seeds_connect() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// The engine flips .dds files while loading, so the first stored row must be the south edge.
+#[test]
+fn map_textures_are_stored_bottom_first() {
+    let mut d = Doc::new("Flip", 4, 4);
+    let w = d.mx();
+    (0..w * 20).for_each(|i| d.paint[i] = [0, 0, 255, 0]); // rock along the north edge
+    let p = tmp("flip.sd7");
+    files::export_sd7(&d, &p, &files::ExportOpts { detail: 256, ..Default::default() }, &|_| ()).unwrap();
+    let mut r = sevenz_rust2::ArchiveReader::open(&p, sevenz_rust2::Password::empty()).unwrap();
+    let i = image::load_from_memory(&r.read_file("maps/flip_1.0_splat.dds").unwrap()).unwrap().to_rgba8();
+    let (x, h) = (i.width() / 2, i.height());
+    assert!(i.get_pixel(x, h - 2)[2] > 200 && i.get_pixel(x, 1)[2] < 50);
+}
+
+/// Detail textures add brightness in the game; on average that must be none.
+#[test]
+fn detail_textures_keep_the_colors() {
+    for k in 0..4 {
+        let t = crate::bake::detail_normal(k, 256);
+        let mean = t.as_chunks::<4>().0.iter().map(|p| p[3] as f32).sum::<f32>() / 65536.0;
+        assert!((mean - 127.5).abs() < 2.5, "layer {k}: {mean}");
+    }
+}

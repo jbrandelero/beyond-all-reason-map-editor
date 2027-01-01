@@ -56,7 +56,7 @@ The editor shows these steps after each export, and under **Help → Publish you
 | **Generate** | Valleys, islands, canyons, plateaus, craters or flat ground, with rain erosion. Passages are opened until every base is connected |
 | **Texture** | Four layers that follow slope and height, plus hand painting. Your own colors, tiling pictures, or a finished texture |
 | **Metal** | Spots and geo vents, with the income of each one. Place by hand or spread them evenly |
-| **Features** | Trees, rocks and crystals that ship with the game. Import your own `.glb`, `.gltf`, `.obj` or `.s3o` models, or reuse the ones in another map |
+| **Features** | Trees, rocks and crystals that ship with the game. Import your own `.glb`, `.gltf`, `.obj` or `.s3o` models, or reuse the ones in another map. See how much metal and energy each group gives when reclaimed, in the same fields the game draws |
 | **Starts** | Positions and start boxes for up to 16 teams |
 | **Types and grass** | Movement speed by ground type, and grass density |
 | **Environment** | Sun, fog, wind, tide, water, lava and skybox, with six presets |

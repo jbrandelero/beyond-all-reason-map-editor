@@ -58,7 +58,7 @@ El editor muestra estos pasos después de cada exportación y en **Ayuda → Pub
 | **Generar** | Valles, islas, cañones, mesetas, cráteres o terreno llano, con erosión de lluvia. El generador abre pasos hasta conectar todas las bases |
 | **Textura** | Cuatro capas que siguen la pendiente y la altura, más pintura a mano. Usa tus colores, imágenes repetibles o una textura terminada |
 | **Metal** | Yacimientos y géiseres, con el rendimiento de cada uno. Colócalos a mano o repártelos por igual |
-| **Objetos** | Árboles, rocas y cristales que ya trae el juego. Importa tus modelos `.glb`, `.gltf`, `.obj` o `.s3o`, o aprovecha los de otro mapa |
+| **Objetos** | Árboles, rocas y cristales que ya trae el juego. Importa tus modelos `.glb`, `.gltf`, `.obj` o `.s3o`, o aprovecha los de otro mapa. Mira cuánto metal y energía da cada grupo al reciclarlo, en las mismas zonas que dibuja el juego |
 | **Inicios** | Posiciones y áreas de inicio para hasta 16 equipos |
 | **Tipos y hierba** | Velocidad por tipo de terreno y densidad de la hierba |
 | **Ambiente** | Sol, niebla, viento, marea, agua, lava y cielo, con seis ajustes listos |

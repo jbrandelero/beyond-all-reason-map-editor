@@ -11,6 +11,7 @@ mod lua;
 mod models;
 mod noise;
 mod panels;
+mod reclaim;
 mod render;
 mod smf;
 mod sym;

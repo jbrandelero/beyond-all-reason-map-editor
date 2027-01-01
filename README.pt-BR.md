@@ -56,7 +56,7 @@ O editor mostra esses passos depois de cada exportação e em **Help → Publish
 | **Gerar** | Vales, ilhas, cânions, platôs, crateras ou terreno plano, com erosão de chuva. O gerador abre passagens até ligar todas as bases |
 | **Textura** | Quatro camadas que seguem a inclinação e a altura, mais pintura à mão. Use suas cores, imagens repetidas ou uma textura pronta |
 | **Metal** | Jazidas e gêiseres, com o rendimento de cada uma. Coloque à mão ou distribua por igual |
-| **Objetos** | Árvores, rochas e cristais que já vêm no jogo. Importe seus modelos `.glb`, `.gltf`, `.obj` ou `.s3o`, ou aproveite os de outro mapa |
+| **Objetos** | Árvores, rochas e cristais que já vêm no jogo. Importe seus modelos `.glb`, `.gltf`, `.obj` ou `.s3o`, ou aproveite os de outro mapa. Veja quanto metal e energia cada grupo rende ao ser reciclado, nas mesmas áreas que o jogo desenha |
 | **Partida** | Posições e áreas iniciais para até 16 equipes |
 | **Tipos e grama** | Velocidade por tipo de terreno e densidade da grama |
 | **Ambiente** | Sol, névoa, vento, maré, água, lava e céu, com seis predefinições |

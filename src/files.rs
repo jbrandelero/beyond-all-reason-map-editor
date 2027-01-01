@@ -116,6 +116,7 @@ pub fn load_project(path: &Path) -> Res<Doc> {
             pack.files.push((f.to_string(), Arc::new(get(&mut r)?)));
         }
     }
+    crate::models::repair(&mut pack);
     d.assets.pack = Arc::new(pack);
     if d.h.iter().any(|v| !v.is_finite()) {
         return Err("the heightmap is damaged".into());

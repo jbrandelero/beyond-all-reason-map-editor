@@ -55,8 +55,15 @@ fn mips(f: Format, mut rgba: Vec<u8>, mut w: usize, mut h: usize, n: usize) -> V
     out
 }
 
-/// A DXT5 .dds with a full mipmap chain.
+/// Written into an unused header field of our .dds files. Files from before 1.2 lack it: they
+/// were stored top row first, which the engine shows upside down.
+pub const DDS_MARK: [u8; 4] = *b"CGR2";
+pub const DDS_MARK_AT: usize = 32;
+
+/// A DXT5 .dds with a full mipmap chain. The engine flips every .dds as it loads it
+/// (nv_dds.cpp, flipImage), so the rows are stored bottom first.
 pub fn dds(rgba: Vec<u8>, w: usize, h: usize) -> Vec<u8> {
+    let rgba: Vec<u8> = rgba.chunks_exact(w * 4).rev().flatten().copied().collect();
     let n = w.max(h).ilog2() as usize + 1;
     let mut o = Vec::with_capacity(w * h * 4 / 3 + 128);
     let mut u = |v: u32| o.extend(v.to_le_bytes());
@@ -68,7 +75,8 @@ pub fn dds(rgba: Vec<u8>, w: usize, h: usize) -> Vec<u8> {
     u(Format::Bc3.compressed_size(w, h) as u32);
     u(0);
     u(n as u32);
-    (0..11).for_each(|_| u(0));
+    u(u32::from_le_bytes(DDS_MARK));
+    (0..10).for_each(|_| u(0));
     u(32);
     u(4);
     u(u32::from_le_bytes(*b"DXT5"));

@@ -2,6 +2,7 @@
 
 use crate::doc::Pack;
 use crate::lua::{parse, Val};
+use crate::smf::{DDS_MARK, DDS_MARK_AT};
 use crate::tab;
 use glam::{vec2, vec3, Mat4, Vec2, Vec3};
 use image::{imageops::FilterType, RgbaImage};
@@ -179,10 +180,16 @@ pub fn load(path: &Path) -> Res<Model> {
     Ok(m)
 }
 
+/// A model texture as the engine sees it: it flips .dds files, and only those.
+fn texture(b: &[u8]) -> Option<image::DynamicImage> {
+    let i = image::load_from_memory(b).ok()?;
+    Some(if b.starts_with(b"DDS ") { i.flipv() } else { i })
+}
+
 /// BAR stores opacity in the second texture's alpha.
 fn skin(t1: Option<&[u8]>, t2: Option<&[u8]>) -> Option<RgbaImage> {
-    let mut a = image::load_from_memory(t1?).ok()?.to_rgba8();
-    let b = t2.and_then(|t| image::load_from_memory(t).ok()).map(|b| b.resize_exact(a.width(), a.height(), FilterType::Triangle).to_rgba8());
+    let mut a = texture(t1?)?.to_rgba8();
+    let b = t2.and_then(texture).map(|b| b.resize_exact(a.width(), a.height(), FilterType::Triangle).to_rgba8());
     for (i, p) in a.pixels_mut().enumerate() {
         p[3] = b.as_ref().map_or(255, |b| b.as_raw()[i * 4 + 3]);
     }
@@ -468,12 +475,43 @@ pub fn add_to_pack(pack: &Pack, m: &Model, p: &Props) -> Pack {
     out
 }
 
+/// Models imported before 1.2 carry textures that the game shows upside down. Turning the
+/// texture coordinates around fixes them without compressing the pictures again.
+pub fn repair(pack: &mut Pack) {
+    let old = |d: &[u8]| d.starts_with(b"DDS ") && d.get(DDS_MARK_AT..DDS_MARK_AT + 4) == Some(&[0; 4]);
+    for k in 0..pack.files.len() {
+        let Some(name) = pack.files[k].0.strip_prefix("objects3d/").and_then(|n| n.strip_suffix(".s3o")).map(str::to_string) else { continue };
+        let Ok(s) = read_s3o(&pack.files[k].1) else { continue };
+        let tex = [format!("{name}_1.dds"), format!("{name}_2.dds")];
+        // only files that are exactly what this program writes
+        if s.tex != tex || {
+            let (new, own) = (write_s3o(&s.mesh, &tex[0], &tex[1]), &pack.files[k].1);
+            new.len() != own.len() || new[..104] != own[..104]
+        } {
+            continue;
+        }
+        let at: Vec<usize> = (0..pack.files.len()).filter(|i| tex.iter().any(|t| pack.files[*i].0 == format!("unittextures/{t}"))).collect();
+        if at.len() != 2 || !at.iter().all(|i| old(&pack.files[*i].1)) {
+            continue;
+        }
+        let mut mesh = s.mesh;
+        mesh.v.iter_mut().for_each(|v| v.uv[1] = 1.0 - v.uv[1]);
+        pack.files[k].1 = Arc::new(write_s3o(&mesh, &tex[0], &tex[1]));
+        for i in at {
+            let mut d = pack.files[i].1.to_vec();
+            d[DDS_MARK_AT..DDS_MARK_AT + 4].copy_from_slice(&DDS_MARK);
+            pack.files[i].1 = Arc::new(d);
+        }
+    }
+}
+
 /// Takes the feature files of another map.
 pub fn merge(pack: &mut Pack, files: Vec<(String, Vec<u8>)>, used: &[String]) {
     for (n, d) in files {
         pack.files.retain(|f| !f.0.eq_ignore_ascii_case(&n));
         pack.files.push((n, Arc::new(d)));
     }
+    repair(pack);
     let mut names: Vec<String> = defs(pack).into_iter().map(|d| d.0).collect();
     let builtin: Vec<String> = (0..3).flat_map(crate::terrain::feature_names).collect();
     names.extend(used.iter().map(|n| n.to_lowercase()).filter(|n| !builtin.contains(n) && !n.starts_with("treetype") && !n.starts_with("rocks30_")));
@@ -515,6 +553,44 @@ pub fn from_pack(pack: &Pack, name: &str) -> Option<Model> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_textures_are_turned_once() {
+        let mut m = read_obj(OBJ, Path::new(".")).unwrap();
+        m.mesh.fix_normals();
+        let mut img = RgbaImage::from_pixel(16, 16, image::Rgba([0, 0, 255, 255]));
+        (0..8).for_each(|y| (0..16).for_each(|x| img.put_pixel(x, y, image::Rgba([255, 0, 0, 255]))));
+        m.skin = Some(img);
+        let p = Props { name: "m".into(), height: 80.0, energy: 250.0, metal: 0.0, blocking: true, sway: true };
+        let good = add_to_pack(&Pack::default(), &m, &p);
+        let red_at = |p: &Pack| {
+            let m = from_pack(p, "m").unwrap();
+            let s = m.skin.unwrap();
+            // colour next to the lowest vertex
+            let v = m.mesh.v.iter().min_by(|a, b| a.p[1].total_cmp(&b.p[1])).unwrap();
+            s.get_pixel(2, ((v.uv[1] * 16.0) as u32).min(15))[0] > 128
+        };
+        assert!(!red_at(&good));
+        // the engine finds the last row of the picture first in the file
+        let stored = image::load_from_memory(&good.files.iter().find(|f| f.0.ends_with("_1.dds")).unwrap().1).unwrap().to_rgba8();
+        assert!(stored.get_pixel(0, 0)[2] > 128);
+        let mut same = good.clone();
+        repair(&mut same);
+        assert!(same == good);
+        // as version 1.1 wrote it: top row first and no mark
+        let mut old = good.clone();
+        for f in old.files.iter_mut().filter(|f| f.0.ends_with(".dds")) {
+            let i = image::load_from_memory(&f.1).unwrap().to_rgba8();
+            let mut d = crate::smf::dds(i.to_vec(), i.width() as usize, i.height() as usize);
+            d[DDS_MARK_AT..DDS_MARK_AT + 4].fill(0);
+            f.1 = Arc::new(d);
+        }
+        assert!(red_at(&old));
+        repair(&mut old);
+        assert!(!red_at(&old));
+        let once = old.clone();
+        repair(&mut old);
+        assert!(old == once);
+    }
     const OBJ: &str = "v 0 0 0\nv 1 0 0\nv 1 2 0\nv 0 2 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\n";
     #[test]
     fn model_goes_through_the_pack() {

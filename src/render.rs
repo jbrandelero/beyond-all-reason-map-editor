@@ -34,7 +34,9 @@ const TERRAIN_FS: &str = r#"
 in vec3 v_pos;
 in float v_wall;
 uniform sampler2D u_slope, u_weight, u_aux, u_diffuse;
-uniform mediump sampler2DArray u_tiles;
+uniform mediump sampler2DArray u_tiles, u_detail;
+uniform vec4 u_dscale, u_dmult;
+uniform vec3 u_maps;   // exported: normal map, specular map, detail normals
 uniform vec4 u_has_tile, u_tile;
 uniform vec2 u_size;
 uniform vec3 u_ca[4], u_cb[4], u_types[8];
@@ -52,11 +54,15 @@ void main() {
     vec3 n = normalize(vec3(-sl.x, 1.0, -sl.y));
     vec4 w = texture(u_weight, uv);
     float keep = texture(u_aux, uv).a;
-    vec4 d = material(p), b = blendw(w, d);
-    float big = fbm(p / 190.0, 3), t0 = smoothstep(0.35, 0.65, big) * 0.75;
+    // grain smaller than a pixel averages out, as the mipmaps do in the game
+    float px = max(length(dFdx(p)), length(dFdy(p))), grain = 1.0 - smoothstep(2.0, 9.0, px);
+    vec4 d = vec4(0.5);
+    if (grain > 0.0) d = mix(d, material(p), grain);
+    vec4 b = blendw(w, d);
+    float big = fbm(p / 190.0, 3), t0 = tone(p, big, u_look.x);
     vec3 c = vec3(0.0);
     for (int i = 0; i < 4; i++) {
-        vec3 m = mix(u_ca[i], u_cb[i], min((t0 + d[i] * 0.25) * u_look.x * 1.6, 1.0)) * (0.80 + 0.40 * d[i]);
+        vec3 m = mix(u_ca[i], u_cb[i], t0) * (0.80 + 0.40 * d[i]);
         if (u_has_tile[i] > 0.5) m = textureGrad(u_tiles, vec3(p / u_tile[i], float(i)), dFdx(p) / u_tile[i], dFdy(p) / u_tile[i]).rgb * (1.0 + (big - 0.5) * u_look.x);
         c += b[i] * m;
     }
@@ -86,10 +92,32 @@ void main() {
         vec2 q = p / 512.0, a = abs(q - round(q)) / max(fwidth(q), vec2(1e-5));
         c = mix(c, vec3(1.0), (1.0 - smoothstep(0.5, 1.5, min(a.x, a.y))) * 0.35);
     }
-    float lit = max(dot(n, u_sun), 0.0);
-    vec3 light = u_ambient * (0.75 + 0.45 * n.y) + u_suncol * 0.85 * lit;
-    light *= 1.0 + (min(lit / max(u_sun.y, 0.2), 1.5) - 1.0) * u_look.w;
-    c *= mix(light, vec3(1.0), flatten_);
+    c *= 1.0 + (min(max(dot(n, u_sun), 0.0) / max(u_sun.y, 0.2), 1.5) - 1.0) * u_look.w * (1.0 - flatten_);
+    // from here on as in the engine's SMFFragProg.glsl, with the maps that the export writes
+    vec3 tt = normalize(cross(n, vec3(-1.0, 0.0, 0.0)));
+    mat3 stn = mat3(cross(n, tt), tt, n);
+    vec3 look = c;
+    if (u_maps.x > 0.5 && px < 14.0) {
+        float e = max(1.5, px), r = relief(b, p);
+        vec3 m = normalize(vec3((r - relief(b, p + vec2(e, 0.0))) / e, (r - relief(b, p + vec2(0.0, e))) / e, 1.0));
+        n = normalize(mix(n, stn * m, 0.85 * (1.0 - smoothstep(7.0, 14.0, px))));
+    }
+    float bright = 0.0;
+    if (u_maps.z > 0.5) {
+        vec4 cof = b * u_dmult, s = vec4(0.0);
+        for (int i = 0; i < 4; i++) s += (texture(u_detail, vec3(p * u_dscale[i], float(i))) * 2.0 - 1.0) * cof[i];
+        s.y = max(s.y, 0.01);
+        bright = clamp(s.a, -1.0, 1.0);
+        n = normalize(mix(n, normalize(stn * s.xyz), min(1.0, dot(cof, vec4(1.0)))));
+    }
+    vec3 light = (u_ambient + u_suncol * 0.85 * clamp(dot(n, u_sun), 0.0, 1.0)) * 0.8235;
+    c = (c + bright) * light;
+    if (u_maps.y > 0.5) {
+        vec3 h = normalize(u_sun + normalize(u_eye - v_pos));
+        float gloss = dot(b, vec4(0.03, 0.05, 0.12, 0.05)) * (0.6 + 0.8 * d.z);
+        c += mix(look, vec3(1.0), 0.5) * gloss * pow(clamp(dot(h, n), 0.001, 1.0), (0.5 + 0.25 * b.z) * 16.0);
+    }
+    c = mix(max(c, 0.0), look, flatten_);
     if (u_liquid.x > 0.5 && v_pos.y < u_liquid.y) {
         float deep = u_liquid.y - v_pos.y;
         if (u_liquid.w < 0.5) c = mix(c, u_wcol * 0.55, 1.0 - exp(-deep * (0.008 + 0.018 * u_liquid.z)));
@@ -195,6 +223,7 @@ pub struct Show {
     pub grid: bool,
     pub water: bool,
     pub features: bool,
+    pub reclaim: bool,
     pub metal: bool,
     pub starts: bool,
 }
@@ -212,6 +241,8 @@ pub struct Frame {
     pub base: f32,
     pub time: f32,
     pub liquid: f32,
+    /// Which maps the export writes: normal, specular, detail normals.
+    pub maps: [bool; 3],
 }
 
 struct Gpu {
@@ -233,7 +264,7 @@ pub struct Renderer {
     sky: glow::Program,
     grids: Vec<(Gpu, usize)>,
     quad: Gpu,
-    tex: [glow::Texture; 6],
+    tex: [glow::Texture; 7],
     dims: (usize, usize),
     kinds: HashMap<String, Kind>,
     has_diffuse: bool,
@@ -313,6 +344,8 @@ impl Renderer {
     pub fn new(gl: &glow::Context) -> Result<Self, String> {
         unsafe {
             let grids = [64usize, 32, 16, 8].iter().map(|n| { let (v, i) = grid(*n); (upload(gl, &v, &i), CHUNK / n) }).collect();
+            let tex: [glow::Texture; 7] = std::array::from_fn(|_| gl.create_texture().unwrap());
+            Self::details(gl, tex[6]);
             let quad = upload(gl, &[0., 0., 0., 1., 0., 0., 0., 1., 0., 1., 1., 0.], &[0, 2, 1, 1, 2, 3]);
             Ok(Renderer {
                 terrain: program(gl, TERRAIN_VS, TERRAIN_FS)?,
@@ -321,12 +354,27 @@ impl Renderer {
                 sky: program(gl, SKY_VS, SKY_FS)?,
                 grids,
                 quad,
-                tex: std::array::from_fn(|_| gl.create_texture().unwrap()),
+                tex,
                 dims: (0, 0),
                 kinds: HashMap::new(),
                 has_diffuse: false,
                 has_tile: [0.0; 4],
             })
+        }
+    }
+
+    /// The detail normal textures that every export carries.
+    unsafe fn details(gl: &glow::Context, t: glow::Texture) {
+        const S: usize = 512;
+        unsafe {
+            gl.bind_texture(glow::TEXTURE_2D_ARRAY, Some(t));
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            let all: Vec<u8> = (0..4).flat_map(|i| crate::bake::detail_normal(i, S)).collect();
+            gl.tex_image_3d(glow::TEXTURE_2D_ARRAY, 0, glow::RGBA8 as i32, S as i32, S as i32, 4, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&all)));
+            gl.generate_mipmap(glow::TEXTURE_2D_ARRAY);
+            for (k, v) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::REPEAT), (glow::TEXTURE_WRAP_T, glow::REPEAT)] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D_ARRAY, k, v as i32);
+            }
         }
     }
 
@@ -537,9 +585,9 @@ impl Renderer {
             let p = self.terrain;
             gl.use_program(Some(p));
             mvp(p);
-            for (i, n) in ["u_height", "u_slope", "u_weight", "u_aux", "u_diffuse", "u_tiles"].iter().enumerate() {
+            for (i, n) in ["u_height", "u_slope", "u_weight", "u_aux", "u_diffuse", "u_tiles", "u_detail"].iter().enumerate() {
                 gl.active_texture(glow::TEXTURE0 + i as u32);
-                gl.bind_texture(if i == 5 { glow::TEXTURE_2D_ARRAY } else { glow::TEXTURE_2D }, Some(self.tex[i]));
+                gl.bind_texture(if i >= 5 { glow::TEXTURE_2D_ARRAY } else { glow::TEXTURE_2D }, Some(self.tex[i]));
                 gl.uniform_1_i32(gl.get_uniform_location(p, n).as_ref(), i as i32);
             }
             gl.uniform_2_i32(gl.get_uniform_location(p, "u_squares").as_ref(), self.dims.0 as i32, self.dims.1 as i32);
@@ -552,6 +600,9 @@ impl Renderer {
             gl.uniform_3_f32_slice(gl.get_uniform_location(p, "u_cb").as_ref(), &b);
             gl.uniform_3_f32_slice(gl.get_uniform_location(p, "u_types").as_ref(), &t);
             u4(p, "u_has_tile", self.has_tile);
+            u4(p, "u_dscale", std::array::from_fn(|i| f.look.layers[i].scale));
+            u4(p, "u_dmult", std::array::from_fn(|i| f.look.layers[i].detail));
+            u3(p, "u_maps", Vec3::from_array(f.maps.map(|b| b as u8 as f32)));
             u4(p, "u_tile", std::array::from_fn(|i| f.look.layers[i].tile.max(8.0)));
             u4(p, "u_look", [f.look.variation, f.look.topolines, f.look.topo_step.max(1.0), f.look.shade]);
             let on = |b: bool| b as u8 as f32;

@@ -333,6 +333,7 @@ impl App {
         check(ui, t("Water and lava"), &mut self.show.water);
         check(ui, t("Metal and vents"), &mut self.show.metal);
         check(ui, t("Features"), &mut self.show.features);
+        check(ui, t("Reclaim fields"), &mut self.show.reclaim);
         check(ui, t("Start positions"), &mut self.show.starts);
         check(ui, t("Who can pass"), &mut self.show.path);
         check(ui, t("Grass"), &mut self.show.grass);
@@ -772,6 +773,9 @@ impl App {
                     head(ui, t("Selected feature"));
                     let f = self.doc.meta.features[i].clone();
                     row(ui, t("Type"), &f.name);
+                    let [m, e] = crate::reclaim::worths(&self.doc.assets.pack, [f.name.clone()].into_iter())[&f.name];
+                    row(ui, t("Metal to reclaim"), &format!("{m:.0}"));
+                    row(ui, t("Energy to reclaim"), &format!("{e:.0}"));
                     let (mut a, mut s) = (f.rot.to_degrees().rem_euclid(360.0), f.scale);
                     let ch = slider(ui, t("Direction"), &mut a, 0.0..=359.0, "°") | slider(ui, t("Size"), &mut s, 0.3..=3.0, "×");
                     if ch {
@@ -803,6 +807,11 @@ impl App {
                 count(ui, c, l, n[k]);
             }
         }
+        let [metal, energy] = self.reclaim.0;
+        row(ui, t("Metal to reclaim"), &format!("{metal:.0}"));
+        row(ui, t("Energy to reclaim"), &format!("{energy:.0}"));
+        check(ui, t("Show reclaim fields"), &mut self.fields_on);
+        note(ui, t("White fields hold metal, yellow ones energy, grouped as in the game."));
         if !self.doc.meta.features.is_empty() && wide(ui, "erase", t("Remove the selected types")).clicked() {
             let c = self.chosen.clone();
             self.doc.meta.features.retain(|f| !c.contains(&f.name));

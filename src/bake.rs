@@ -30,11 +30,27 @@ pub fn material_height(p: Vec2) -> [f32; 4] {
     [0.55 * n2 + 0.45 * n3, 0.35 * n2 + 0.65 * peb, 0.75 * rid + 0.25 * n3, 0.35 * dune + 0.4 * n2 + 0.25 * n3]
 }
 
-/// Sharp, height-aware blend of the layer weights.
+/// The broad part of the relief. The normal map only carries this: anything finer than its
+/// texels would turn into speckles.
+#[inline]
+fn coarse_height(p: Vec2) -> [f32; 4] {
+    let n2 = fbm(p.x / 14.0, p.y / 14.0, 2);
+    let rid = 1.0 - (2.0 * fbm(p.x / 30.0 + 50.0, p.y / 30.0, 3) - 1.0).abs() * 1.8;
+    let dune = 0.5 + 0.5 * ((p.x * 0.10 + p.y * 0.16) + fbm(p.x / 60.0, p.y / 60.0, 2) * 9.0).sin();
+    [n2, n2, rid, 0.35 * dune + 0.4 * n2]
+}
+
+/// Where a layer shows its second colour, 0..1. Changes slowly, so that the colours blend.
+#[inline]
+pub fn tone(p: Vec2, big: f32, variation: f32) -> f32 {
+    smooth(0.25, 0.75, big + 0.25 * (fbm(p.x / 45.0, p.y / 45.0, 2) - 0.5)) * (variation * 1.5).min(1.0)
+}
+
+/// Soft, height-aware blend of the layer weights.
 #[inline]
 pub fn blend(w: [f32; 4], d: [f32; 4]) -> [f32; 4] {
-    let b: [f32; 4] = std::array::from_fn(|i| if w[i] > 0.004 { w[i] + 0.5 * (d[i] - 0.5) * (w[i] * 4.0).min(1.0) } else { 0.0 });
-    let m = b.iter().cloned().fold(0.0, f32::max) - 0.22;
+    let b: [f32; 4] = std::array::from_fn(|i| if w[i] > 0.004 { w[i] + 0.16 * (d[i] - 0.5) * (w[i] * 4.0).min(1.0) } else { 0.0 });
+    let m = b.iter().cloned().fold(0.0, f32::max) - 0.6;
     let c = b.map(|v| (v - m).max(0.0));
     let t = c.iter().sum::<f32>().max(1e-4);
     c.map(|v| v / t)
@@ -68,13 +84,13 @@ impl<'a> Baker<'a> {
         let d = material_height(p);
         let b = blend(w, d);
         let big = fbm(p.x / 190.0, p.y / 190.0, 3);
+        let t = tone(p, big, l.variation);
         let mut c = Vec3::ZERO;
         for i in 0..4 {
             if b[i] > 0.0 {
-                let t = (smooth(0.35, 0.65, big) * 0.75 + d[i] * 0.25) * l.variation * 1.6;
                 c += b[i] * match &self.doc.assets.layers[i] {
                     Some(img) => image_tiled(img, p / l.layers[i].tile.max(8.0)) * (1.0 + (big - 0.5) * l.variation),
-                    None => self.layers[i][0].lerp(self.layers[i][1], t.min(1.0)) * (0.80 + 0.40 * d[i]),
+                    None => self.layers[i][0].lerp(self.layers[i][1], t) * (0.80 + 0.40 * d[i]),
                 };
             }
         }
@@ -115,10 +131,9 @@ impl<'a> Baker<'a> {
         c.clamp(Vec3::ZERO, Vec3::ONE)
     }
     /// Micro relief in elmos, used for the normal map.
-    fn relief(&self, p: Vec2) -> f32 {
-        let d = material_height(p);
-        let b = blend(self.weights(p), d);
-        b[0] * d[0] * 1.2 + b[1] * d[1] * 2.2 + b[2] * d[2] * 7.0 + b[3] * d[3] * 1.0
+    fn relief(b: [f32; 4], p: Vec2) -> f32 {
+        let d = coarse_height(p);
+        b[0] * d[0] * 1.2 + b[1] * d[1] * 2.2 + b[2] * d[2] * 3.0 + b[3] * d[3]
     }
     /// A full picture of the map at any resolution.
     pub fn picture(&self, w: usize, h: usize, lit: bool) -> RgbImage {
@@ -152,7 +167,8 @@ impl<'a> Baker<'a> {
         let s = self.doc.size();
         let e = (s.x / w as f32).max(1.0);
         self.rgba(w, h, |p| {
-            let (a, b, c) = (self.relief(p), self.relief(p + vec2(e, 0.0)), self.relief(p + vec2(0.0, e)));
+            let w = self.weights(p);
+            let (a, b, c) = (Self::relief(w, p), Self::relief(w, p + vec2(e, 0.0)), Self::relief(w, p + vec2(0.0, e)));
             let n = vec3((a - b) / e, (a - c) / e, 1.0).normalize() * 0.5 + 0.5;
             [n.x, n.y, n.z, 0.85]
         })
@@ -161,9 +177,10 @@ impl<'a> Baker<'a> {
         self.rgba(w, h, |p| {
             let d = material_height(p);
             let b = blend(self.weights(p), d);
-            let s = 0.05 * b[0] + 0.10 * b[1] + 0.24 * b[2] + 0.09 * b[3];
+            let s = 0.03 * b[0] + 0.05 * b[1] + 0.12 * b[2] + 0.05 * b[3];
             let c = self.color(p).lerp(Vec3::ONE, 0.5) * s * (0.6 + 0.8 * d[2]);
-            [c.x, c.y, c.z, 0.12 + 0.2 * b[2]]
+            // the engine takes alpha * 16 as the exponent; low ones cover whole slopes in white
+            [c.x, c.y, c.z, 0.5 + 0.25 * b[2]]
         })
     }
     pub fn splat_map(&self, w: usize, h: usize) -> Vec<u8> {
@@ -228,19 +245,21 @@ pub fn detail_normal(layer: usize, n: usize) -> Vec<u8> {
             let (x, y) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32);
             match layer {
                 0 => oct(x, y, 16, 4),
-                1 => (oct(x, y, 24, 3) * 1.4 - 0.2).powi(2),
+                1 => oct(x, y, 24, 3),
                 2 => 1.0 - (2.0 * oct(x, y, 5, 5) - 1.0).abs() * 1.7,
                 _ => 0.5 + 0.28 * ((x * 10.0 + y * 6.0) * std::f32::consts::TAU + oct(x, y, 4, 3) * 7.0).sin() + 0.3 * (oct(x, y, 32, 3) - 0.5),
             }
         })
         .collect();
-    let gain = [5.0, 6.0, 9.0, 4.0][layer] * n as f32 / 512.0;
+    let gain = [5.0, 6.0, 6.0, 4.0][layer] * n as f32 / 512.0;
+    // the game adds this brightness to the ground, so on average it has to add nothing
+    let mean = h.iter().sum::<f32>() / h.len() as f32;
     let at = |x: usize, y: usize| h[(y % n) * n + x % n];
     (0..n * n)
         .flat_map(|i| {
             let (x, y) = (i % n, i / n);
             let v = vec3((at(x + n - 1, y) - at(x + 1, y)) * gain, (at(x, y + n - 1) - at(x, y + 1)) * gain, 1.0).normalize() * 0.5 + 0.5;
-            let a = 0.5 + (at(x, y) - 0.5) * 0.45;
+            let a = 0.5 + (at(x, y) - mean) * [0.35, 0.25, 0.12, 0.35][layer];
             [v.x, v.y, v.z, a].map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
         })
         .collect()

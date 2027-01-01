@@ -193,6 +193,8 @@ pub struct App {
     pub spin: bool,
     pub heading: f32,
     pub only_chosen: bool,
+    /// Reclaim fields while working on features.
+    pub fields_on: bool,
     pub team: usize,
     pub kind: usize,
     pub grass: f32,
@@ -203,6 +205,8 @@ pub struct App {
     // derived from the document
     pub stats: Stats,
     pub reach: Region,
+    /// Metal and energy that the features hold, and where.
+    pub reclaim: (crate::reclaim::Worth, Vec<crate::reclaim::Field>),
     pub range: (f32, f32),
     pub mini: Option<TextureHandle>,
     // bookkeeping
@@ -255,7 +259,7 @@ impl App {
             mode: Mode::Terrain,
             tool: [0; 10],
             brush: Brush { radius: 320.0, strength: 0.45, falloff: 0.7, step: 48.0 },
-            show: Show { path: false, types: false, grass: false, contour: false, grid: false, water: true, features: true, metal: true, starts: true },
+            show: Show { path: false, types: false, grass: false, contour: false, grid: false, water: true, features: true, reclaim: false, metal: true, starts: true },
             cams: [Camera::home(size, false), Camera::home(size, true)],
             top: false,
             drag: Default::default(),
@@ -281,6 +285,7 @@ impl App {
             spin: true,
             heading: 0.0,
             only_chosen: false,
+            fields_on: true,
             team: 0,
             kind: 1,
             grass: 0.7,
@@ -290,6 +295,7 @@ impl App {
             opts: Default::default(),
             stats: Default::default(),
             reach: Region { w: 1, cells: vec![], count: 0 },
+            reclaim: Default::default(),
             range: (0.0, 1.0),
             mini: None,
             dirty: None,
@@ -512,6 +518,7 @@ impl App {
         if self.stale_items {
             let sel = self.sel;
             r.sync_features(&self.gl, &self.doc, &|i| sel == Some(Item::Feature(i)));
+            self.reclaim = crate::reclaim::survey(&self.doc);
             self.stale_items = false;
             self.stale_mini = true;
         }
@@ -774,7 +781,7 @@ impl App {
             ..self.show.clone()
         };
         let moving = m.env.lava && show.water;
-        let f = Shot { mvp, eye: if self.top { Vec3::new(cam.target.x, cam.dist, cam.target.y) } else { cam.eye(ground) }, show, env: m.env.clone(), look: m.look.clone(), types: m.types.iter().map(|t| t.color).collect(), size, base: self.range.0.min(0.0) - 140.0, time: if moving { ctx.input(|i| i.time) as f32 } else { 3.0 }, liquid: self.doc.liquid_level() };
+        let f = Shot { mvp, eye: if self.top { Vec3::new(cam.target.x, cam.dist, cam.target.y) } else { cam.eye(ground) }, show, env: m.env.clone(), look: m.look.clone(), types: m.types.iter().map(|t| t.color).collect(), size, base: self.range.0.min(0.0) - 140.0, time: if moving { ctx.input(|i| i.time) as f32 } else { 3.0 }, liquid: self.doc.liquid_level(), maps: [self.opts.normal, self.opts.specular, self.opts.dnts] };
         if moving {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
@@ -824,9 +831,53 @@ impl App {
         p.line(line, s);
     }
 
+    /// Reclaim fields like the game's: white for metal, yellow for energy.
+    fn fields(&self, p: &Painter, mvp: &glam::Mat4) {
+        let size = self.doc.size();
+        let mut labels: Vec<Rect> = vec![];
+        for energy in [true, false] {
+            let rgb = if energy { (255, 226, 40) } else { (255, 255, 255) };
+            let tint = |a: u8| Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, a);
+            for f in self.reclaim.1.iter().filter(|f| f.energy == energy) {
+                let at = |q: V2| self.project(mvp, q.clamp(V2::ZERO, size), 4.0);
+                let Some(line) = f.outline.iter().map(|q| at(*q)).collect::<Option<Vec<Pos2>>>() else { continue };
+                let Some(mid) = at(f.center) else { continue };
+                if !Rect::from_points(&line).intersects(self.view) {
+                    continue;
+                }
+                let mut m = Mesh::default();
+                m.colored_vertex(mid, tint(10));
+                line.iter().for_each(|q| m.colored_vertex(*q, tint(if energy { 38 } else { 60 })));
+                let n = line.len() as u32;
+                (0..n).for_each(|i| m.add_triangle(0, i + 1, (i + 1) % n + 1));
+                p.add(m);
+                p.add(Shape::closed_line(line, Stroke::new(1.5, tint(if energy { 110 } else { 170 }))));
+            }
+        }
+        // metal comes first and keeps its place; an energy label in the way moves down
+        for energy in [false, true] {
+            for f in self.reclaim.1.iter().filter(|f| f.energy == energy) {
+                let Some(c) = self.project(mvp, f.center.clamp(V2::ZERO, size), 4.0).filter(|c| self.view.contains(*c)) else { continue };
+                let s = crate::reclaim::label_size(f);
+                let g = p.layout_no_wrap(crate::reclaim::short(f.amount), bold(s), if energy { Color32::from_rgb(255, 232, 60) } else { Color32::WHITE });
+                let mut r = Rect::from_center_size(c, g.size());
+                for _ in 0..4 {
+                    let Some(hit) = labels.iter().find(|l| l.intersects(r)) else { break };
+                    r = r.translate(vec2(0.0, hit.bottom() - r.top() + 1.0));
+                }
+                labels.push(r);
+                p.rect_filled(r.expand2(vec2(4.0, 0.0)), 3.0, Color32::from_black_alpha(150));
+                p.galley(r.min, g, Color32::WHITE);
+            }
+        }
+    }
+
     fn marks(&self, p: &Painter, mvp: glam::Mat4, dist: f32) {
         let m = &self.doc.meta;
         let near = (3400.0 / dist).clamp(0.45, 1.6);
+        if self.show.reclaim || (self.mode == Mode::Features && self.fields_on) {
+            self.fields(p, &mvp);
+        }
         if self.show.metal {
             for (i, s) in m.spots.iter().enumerate() {
                 let Some(c) = self.project(&mvp, s.p, 2.0).filter(|c| self.view.contains(*c)) else { continue };
