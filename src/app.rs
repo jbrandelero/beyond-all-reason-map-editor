@@ -7,7 +7,7 @@ use crate::files;
 use crate::i18n::{self, t};
 use crate::render::{Camera, Frame as Shot, Renderer, Show};
 use crate::sym::{Sym, Xf};
-use crate::terrain::{self, Brush, GenParams, Op};
+use crate::terrain::{self, Brush, Form, GenParams, Op};
 use crate::undo::History;
 use crate::widgets::*;
 use eframe::egui::*;
@@ -264,7 +264,7 @@ impl App {
             ren: Arc::new(Mutex::new(ren)),
             mode: Mode::Terrain,
             tool: [0; 10],
-            brush: Brush { radius: 320.0, strength: 0.45, falloff: 0.7, step: 48.0 },
+            brush: Brush::new(320.0),
             show: Show { path: false, types: false, grass: false, contour: false, grid: false, water: true, features: true, reclaim: false, metal: true, starts: true },
             cams: [Camera::home(size, false), Camera::home(size, true)],
             top: false,
@@ -640,15 +640,21 @@ impl App {
 
     /// Centres of the brush on every side of the symmetry.
     pub fn copies(&self, p: V2) -> Vec<V2> {
+        self.copies_on(p).0
+    }
+
+    /// The points that symmetry makes of one, and the side each of them is on.
+    pub fn copies_on(&self, p: V2) -> (Vec<V2>, Vec<Xf>) {
         let size = self.doc.size();
-        let mut v: Vec<V2> = vec![];
+        let (mut v, mut on): (Vec<V2>, Vec<Xf>) = (vec![], vec![]);
         for x in self.doc.meta.sym.group() {
             let q = x.apply(p, size);
             if v.iter().all(|o| o.distance(q) > 1.0) {
                 v.push(q);
+                on.push(*x);
             }
         }
-        v
+        (v, on)
     }
 
     /// The team that plays the part of `team` on side `k` of the symmetry.
@@ -779,6 +785,7 @@ impl App {
                 self.drag = Gesture { from: p, height: self.doc.height(p), ..Default::default() };
                 self.press(p, mods, cam.dist);
                 self.hold(p, 0.05);
+                self.reshape();
             }
         }
         self.sync(&ctx);
@@ -826,6 +833,13 @@ impl App {
             let g = glam::vec2(q.x, q.z);
             self.doc.inside(g) && self.doc.height(g) > q.y + 4.0
         })
+    }
+
+    fn outline(&self, p: &Painter, mvp: &glam::Mat4, c: V2, shape: &[V2], s: Stroke) {
+        let all = shape.iter().chain(&shape[..1]).map(|d| self.project(mvp, (c + *d).clamp(V2::ZERO, self.doc.size()), 3.0));
+        if let Some(l) = all.collect::<Option<Vec<Pos2>>>() {
+            p.line(l, s);
+        }
     }
 
     fn ring(&self, p: &Painter, mvp: &glam::Mat4, c: V2, r: f32, s: Stroke) {
@@ -958,7 +972,7 @@ impl App {
     /// Shows what the current tool would do under the pointer.
     fn cursor(&self, p: &Painter, mvp: glam::Mat4, h: V2) {
         let tool = self.tool[self.mode as usize];
-        let c = self.copies(h);
+        let (c, sides) = self.copies_on(h);
         let style = |i: usize| Stroke::new(2.0, if i == 0 { ACCENT } else { Color32::from_white_alpha(150) });
         let brush = matches!((self.mode, tool), (Mode::Terrain, _) | (Mode::Texture, 1 | 2) | (Mode::Features, 1 | 3) | (Mode::Types, 0 | 2) | (Mode::Grass, 0 | 1));
         if self.mode == Mode::Terrain && tool == 4 && self.drag.active {
@@ -971,10 +985,13 @@ impl App {
         }
         if brush {
             for (i, q) in c.iter().enumerate().rev() {
-                self.ring(p, &mvp, *q, self.brush.radius, style(i));
-                let inner = self.brush.radius * (1.0 - self.brush.falloff);
-                if inner > 8.0 && self.mode != Mode::Features {
-                    self.ring(p, &mvp, *q, inner, Stroke::new(1.0, style(i).color.gamma_multiply(0.6)));
+                let b = self.brush.on(sides[i]);
+                // a stamp has a shape of its own
+                let b = if self.mode == Mode::Terrain && matches!(tool, 4 | 8) { Brush { form: Form::Circle, ..b } } else { b };
+                self.outline(p, &mvp, *q, &b.outline(1.0), style(i));
+                let inner = 1.0 - b.falloff;
+                if inner * b.radius > 8.0 && self.mode != Mode::Features {
+                    self.outline(p, &mvp, *q, &b.outline(inner), Stroke::new(1.0, style(i).color.gamma_multiply(0.6)));
                 }
             }
         } else if matches!((self.mode, tool), (Mode::Metal, 0 | 1) | (Mode::Features, 0) | (Mode::Starts, 0)) {
@@ -1161,7 +1178,8 @@ impl App {
 
     fn hold(&mut self, p: V2, dt: f32) {
         let tool = self.tool[self.mode as usize];
-        let all = self.copies(p);
+        let (all, sides) = self.copies_on(p);
+        let brushes: Vec<Brush> = sides.iter().map(|x| self.brush.on(*x)).collect();
         let size = self.doc.size();
         match self.mode {
             Mode::Terrain => {
@@ -1171,22 +1189,21 @@ impl App {
                 }
                 let to = self.flat_to.unwrap_or(self.drag.height);
                 for i in 0..all.len() {
-                    let a = terrain::brush_height(&mut self.doc, op, &self.brush, &all, i, to, dt);
+                    let a = terrain::brush_height(&mut self.doc, op, &brushes[i], &all, i, to, dt);
                     self.grow(a);
                 }
             }
             Mode::Texture if tool > 0 => {
                 for i in 0..all.len() {
-                    let a = terrain::paint_layer(&mut self.doc, (tool == 1).then_some(self.layer), &self.brush, &all, i, dt);
+                    let a = terrain::paint_layer(&mut self.doc, (tool == 1).then_some(self.layer), &brushes[i], &all, i, dt);
                     self.grow(a);
                 }
             }
             Mode::Types if tool != 1 => {
                 let v = if tool == 0 { self.kind.min(self.doc.meta.types.len() - 1) as u8 } else { 0 };
                 let w = self.doc.mx() / 2;
-                let b = Brush { falloff: 0.02, ..self.brush.clone() };
-                for c in &all {
-                    terrain::paint_bytes(&mut self.doc.types, w, 16.0, *c, &b, |_, _| v);
+                for (c, b) in all.iter().zip(&brushes) {
+                    terrain::paint_bytes(&mut self.doc.types, w, 16.0, *c, &Brush { falloff: 0.02, ..b.clone() }, |_, _| v);
                 }
                 self.paint_aux();
             }
@@ -1194,8 +1211,8 @@ impl App {
                 let w = self.doc.mx() / 4;
                 let to = if tool == 0 { self.grass * 254.0 } else { 0.0 };
                 let s = (self.brush.strength * dt * 14.0).min(1.0);
-                for c in &all {
-                    terrain::paint_bytes(&mut self.doc.grass, w, 32.0, *c, &self.brush, |k, v| {
+                for (c, b) in all.iter().zip(&brushes) {
+                    terrain::paint_bytes(&mut self.doc.grass, w, 32.0, *c, b, |k, v| {
                         let d = (to - v as f32) * k * s;
                         (v as f32 + if d > 0.0 { d.ceil() } else { d.floor() }) as u8
                     });
@@ -1204,10 +1221,9 @@ impl App {
             }
             Mode::Features if tool == 1 => self.scatter(p, dt),
             Mode::Features if tool == 3 => {
-                let r = self.brush.radius;
                 let (only, chosen) = (self.only_chosen, &self.chosen);
                 let n = self.doc.meta.features.len();
-                self.doc.meta.features.retain(|f| !(all.iter().any(|c| c.distance(f.p) < r) && (!only || chosen.contains(&f.name))));
+                self.doc.meta.features.retain(|f| !(all.iter().zip(&brushes).any(|(c, b)| b.weight(f.p - *c) > 0.0) && (!only || chosen.contains(&f.name))));
                 if self.doc.meta.features.len() != n {
                     self.sel = None;
                     self.stale_items = true;
@@ -1242,6 +1258,13 @@ impl App {
         self.touched = true;
     }
 
+    /// Random outlines change after every use.
+    pub fn reshape(&mut self) {
+        if self.brush.form.random() {
+            self.brush.seed = (self.rng.f() * 1e6) as u32;
+        }
+    }
+
     fn scatter(&mut self, p: V2, dt: f32) {
         if self.chosen.is_empty() {
             return self.say(t("Pick at least one type first"), true);
@@ -1251,7 +1274,11 @@ impl App {
         let want = self.density * dt * 90.0;
         let n = want as usize + (self.rng.f() < want.fract()) as usize;
         for _ in 0..n {
-            let q = p + V2::from_angle(self.rng.range(0.0, std::f32::consts::TAU)) * self.brush.radius * self.rng.f().sqrt();
+            let d = V2::from_angle(self.rng.range(0.0, std::f32::consts::TAU)) * self.brush.reach() * self.rng.f().sqrt();
+            if self.brush.weight(d) <= 0.0 {
+                continue;
+            }
+            let q = p + d;
             let dry = !self.doc.has_liquid() || self.doc.height(q.clamp(V2::ZERO, size)) > self.doc.liquid_level() + 4.0;
             if !self.doc.inside(q) || !dry || self.doc.slope(q) > self.max_slope {
                 continue;
@@ -1276,6 +1303,7 @@ impl App {
     }
 
     fn release(&mut self, p: V2) {
+        self.reshape();
         match (self.mode, self.tool[self.mode as usize]) {
             (Mode::Terrain, 4) if self.drag.from.distance(p) > 16.0 => {
                 let (ya, yc) = (self.drag.height, self.doc.height(p));

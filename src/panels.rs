@@ -6,7 +6,7 @@ use crate::doc::*;
 use crate::i18n::t;
 use crate::models;
 use crate::render::{stand_in, Camera};
-use crate::terrain::{self, feature_names, GenParams};
+use crate::terrain::{self, feature_names, Form, GenParams};
 use crate::widgets::*;
 use eframe::egui::{self, *};
 use glam::Vec2 as V2;
@@ -360,10 +360,29 @@ impl App {
 
     fn brush_group(&mut self, ui: &mut Ui, strength: bool) {
         head(ui, t("Brush"));
-        slider(ui, t("Radius"), &mut self.brush.radius, 16.0..=2000.0, "");
+        self.forms(ui);
         if strength {
             percent(ui, t("Strength"), &mut self.brush.strength);
             percent(ui, t("Falloff"), &mut self.brush.falloff);
+        }
+    }
+
+    /// Shape and size of the brush.
+    fn forms(&mut self, ui: &mut Ui) {
+        let round = self.mode == Mode::Terrain && matches!(self.tool[0], 4 | 8);
+        if !round && brush_forms(ui, &mut self.brush) {
+            // an ellipse as wide as long would be the circle again
+            self.brush.ratio = if self.brush.form == Form::Ellipse { 0.5 } else { 1.0 };
+            self.reshape();
+        }
+        slider(ui, t("Radius"), &mut self.brush.radius, 16.0..=2000.0, "");
+        if !round && self.brush.form != Form::Circle {
+            percent(ui, t("Width"), &mut self.brush.ratio);
+            self.brush.ratio = self.brush.ratio.max(0.1);
+            slider(ui, t("Direction"), &mut self.brush.turn, 0.0..=359.0, "°");
+            if self.brush.form.random() {
+                note(ui, t("The outline changes after every use."));
+            }
         }
     }
 
@@ -747,7 +766,7 @@ impl App {
             0 | 1 => {
                 if tool == 1 {
                     head(ui, t("Scatter"));
-                    slider(ui, t("Radius"), &mut self.brush.radius, 16.0..=2000.0, "");
+                    self.forms(ui);
                     percent(ui, t("Density"), &mut self.density);
                     slider(ui, t("Closest distance"), &mut self.spacing, 8.0..=400.0, "");
                     slider(ui, t("Maximum slope"), &mut self.max_slope, 2.0..=90.0, "°");
@@ -765,7 +784,7 @@ impl App {
             }
             3 => {
                 head(ui, t("Erase"));
-                slider(ui, t("Radius"), &mut self.brush.radius, 16.0..=2000.0, "");
+                self.forms(ui);
                 check(ui, t("Only the selected types"), &mut self.only_chosen);
             }
             _ => {

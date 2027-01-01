@@ -65,6 +65,16 @@ impl Xf {
             Xf::Diag => vec2((1.0 - p.y / size.y) * size.x, (1.0 - p.x / size.x) * size.y),
         }
     }
+    /// The same for a direction. Applying it twice gives the direction back.
+    pub fn turn(self, d: Vec2) -> Vec2 {
+        match self {
+            Xf::Id => d,
+            Xf::FlipX => vec2(-d.x, d.y),
+            Xf::FlipZ => vec2(d.x, -d.y),
+            Xf::Rot => -d,
+            Xf::Diag => vec2(-d.y, -d.x),
+        }
+    }
     pub fn heading(self, a: f32) -> f32 {
         use std::f32::consts::{FRAC_PI_2, PI};
         match self {

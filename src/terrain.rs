@@ -512,6 +512,27 @@ pub enum Op {
     Stamp,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Form {
+    Circle,
+    Rectangle,
+    Ellipse,
+    Diamond,
+    Jagged,
+    Blob,
+}
+
+impl Form {
+    pub const ALL: [Form; 6] = [Form::Circle, Form::Rectangle, Form::Ellipse, Form::Diamond, Form::Jagged, Form::Blob];
+    /// Random outlines, drawn anew after every use.
+    pub fn random(self) -> bool {
+        matches!(self, Form::Jagged | Form::Blob)
+    }
+}
+
+/// Corners of the random outlines.
+const SPIKES: usize = 14;
+
 #[derive(Clone)]
 pub struct Brush {
     pub radius: f32,
@@ -520,12 +541,74 @@ pub struct Brush {
     /// 0 is a hard edge, 1 falls off from the centre.
     pub falloff: f32,
     pub step: f32,
+    pub form: Form,
+    /// Width across the shape as a part of its length.
+    pub ratio: f32,
+    /// Degrees.
+    pub turn: f32,
+    pub seed: u32,
+    /// The side of the symmetry that this copy of the brush works on.
+    pub side: crate::sym::Xf,
 }
 
 impl Brush {
+    pub fn new(radius: f32) -> Brush {
+        Brush { radius, strength: 0.45, falloff: 0.7, step: 48.0, form: Form::Circle, ratio: 1.0, turn: 0.0, seed: 1, side: crate::sym::Xf::Id }
+    }
+    /// The same brush as it looks on another side of the map.
+    pub fn on(&self, side: crate::sym::Xf) -> Brush {
+        Brush { side, ..self.clone() }
+    }
+    /// How far the shape can reach from its centre.
+    pub fn reach(&self) -> f32 {
+        if matches!(self.form, Form::Rectangle) { self.radius * (1.0 + self.ratio * self.ratio).sqrt() } else { self.radius }
+    }
+    fn spike(&self, i: usize) -> f32 {
+        let k = (i % SPIKES) as i32;
+        0.5 + 0.5 * crate::noise::hash(k * 31 + 7, self.seed as i32)
+    }
+    /// Distance to the edge along the direction `a`, for a shape of radius 1.
+    fn rim(&self, a: f32) -> f32 {
+        let t = a.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * SPIKES as f32;
+        let (i, f) = ((t as usize).min(SPIKES - 1), t.fract());
+        let (r0, r1) = (self.spike(i), self.spike(i + 1));
+        if self.form == Form::Blob {
+            return r0 + (r1 - r0) * smooth(0.0, 1.0, f);
+        }
+        // the straight edge between two corners, met by the ray
+        let w = std::f32::consts::TAU / SPIKES as f32;
+        r0 * r1 * w.sin() / (r0 * (f * w).sin() + r1 * ((1.0 - f) * w).sin())
+    }
+    /// 0 at the centre, 1 on the edge of the shape.
+    fn depth(&self, d: Vec2) -> f32 {
+        if self.form == Form::Circle {
+            return d.length() / self.radius;
+        }
+        let q = Vec2::from_angle(-self.turn.to_radians()).rotate(self.side.turn(d)) / self.radius;
+        let q = vec2(q.x, q.y / self.ratio.max(0.05));
+        match self.form {
+            Form::Circle | Form::Ellipse => q.length(),
+            Form::Rectangle => q.abs().max_element(),
+            Form::Diamond => q.x.abs() + q.y.abs(),
+            Form::Jagged | Form::Blob => q.length() / self.rim(q.y.atan2(q.x)),
+        }
+    }
+    /// The edge, drawn `k` times as large, around the centre.
+    pub fn outline(&self, k: f32) -> Vec<Vec2> {
+        let n = if self.form == Form::Circle { 72 } else { SPIKES * 12 };
+        (0..n)
+            .map(|i| {
+                let d = Vec2::from_angle(i as f32 / n as f32 * std::f32::consts::TAU);
+                d / self.depth(d).max(1e-6) * k
+            })
+            .collect()
+    }
+    /// Strength at the offset `d` from the centre.
     #[inline]
-    pub fn weight(&self, d: f32) -> f32 {
-        let t = d / self.radius;
+    pub fn weight(&self, d: Vec2) -> f32 {
+        self.fade(self.depth(d))
+    }
+    fn fade(&self, t: f32) -> f32 {
         if t >= 1.0 {
             return 0.0;
         }
@@ -553,14 +636,22 @@ fn mine(p: Vec2, all: &[Vec2], i: usize) -> bool {
 pub fn brush_height(doc: &mut Doc, op: Op, b: &Brush, all: &[Vec2], i: usize, target: f32, dt: f32) -> Rows {
     let c = all[i];
     let (w, d) = (doc.mx() + 1, doc.mz() + 1);
-    let (x0, z0, x1, z1) = cells(c, b.radius, SQ, w, d);
+    let (x0, z0, x1, z1) = cells(c, b.reach(), SQ, w, d);
     let area = Rows { x0, z0, x1, z1 };
     if op == Op::Erode {
         let n = (b.radius * b.radius / 64.0 * 0.5 * b.strength * dt * 12.0) as usize;
         let seed = (c.x * 31.0 + c.y * 17.0) as u64 ^ doc.h[z0.min(d - 1) * w + x0.min(w - 1)].to_bits() as u64;
-        erode_rain(&mut doc.h, w, d, n.clamp(20, 6000), seed, Some((c / SQ, b.radius / SQ)));
         let g = 42;
-        return Rows { x0: x0.saturating_sub(g), z0: z0.saturating_sub(g), x1: (x1 + g).min(w), z1: (z1 + g).min(d) };
+        let wide = Rows { x0: x0.saturating_sub(g), z0: z0.saturating_sub(g), x1: (x1 + g).min(w), z1: (z1 + g).min(d) };
+        let old: Option<Vec<f32>> = (b.form != Form::Circle).then(|| (wide.z0..wide.z1).flat_map(|z| doc.h[z * w + wide.x0..z * w + wide.x1].to_vec()).collect());
+        erode_rain(&mut doc.h, w, d, n.clamp(20, 6000), seed, Some((c / SQ, b.reach() / SQ)));
+        // the rain falls in a circle: keep what it did inside the shape
+        for (i, o) in old.iter().flatten().enumerate() {
+            let (x, z) = (wide.x0 + i % (wide.x1 - wide.x0), wide.z0 + i / (wide.x1 - wide.x0));
+            let h = &mut doc.h[z * w + x];
+            *h = o + (*h - o) * b.weight(vec2(x as f32, z as f32) * SQ - c);
+        }
+        return wide;
     }
     let old: Option<Vec<f32>> = (op == Op::Smooth).then(|| {
         let (a, e) = (x0.saturating_sub(2), (x1 + 2).min(w));
@@ -571,7 +662,7 @@ pub fn brush_height(doc: &mut Doc, op: Op, b: &Brush, all: &[Vec2], i: usize, ta
     for z in z0..z1 {
         for x in x0..x1 {
             let p = vec2(x as f32, z as f32) * SQ;
-            let k = b.weight(p.distance(c)) * b.strength;
+            let k = b.weight(p - c) * b.strength;
             if k <= 0.0 || !mine(p, all, i) {
                 continue;
             }
@@ -620,7 +711,7 @@ pub fn ramp(doc: &mut Doc, a: Vec2, ya: f32, c: Vec2, yc: f32, b: &Brush) -> Row
             if !(0.0..=1.0).contains(&t) {
                 continue;
             }
-            let k = b.weight(p.distance(a + (c - a) * t));
+            let k = b.fade(p.distance(a + (c - a) * t) / b.radius);
             if k > 0.0 {
                 let h = &mut doc.h[z * w + x];
                 *h += (ya + (yc - ya) * t - *h) * k;
@@ -667,11 +758,11 @@ pub fn stamp(doc: &mut Doc, kind: usize, c: Vec2, radius: f32, height: f32, rot:
 pub fn paint_layer(doc: &mut Doc, layer: Option<usize>, b: &Brush, all: &[Vec2], n: usize, dt: f32) -> Rows {
     let c = all[n];
     let (w, d) = (doc.mx(), doc.mz());
-    let (x0, z0, x1, z1) = cells(c, b.radius, SQ, w, d);
+    let (x0, z0, x1, z1) = cells(c, b.reach(), SQ, w, d);
     for z in z0..z1 {
         for x in x0..x1 {
             let at = (vec2(x as f32, z as f32) + 0.5) * SQ;
-            let k = b.weight(at.distance(c)) * b.strength * (dt * 14.0).min(1.0);
+            let k = b.weight(at - c) * b.strength * (dt * 14.0).min(1.0);
             if k <= 0.0 || !mine(at, all, n) {
                 continue;
             }
@@ -695,10 +786,10 @@ pub fn paint_layer(doc: &mut Doc, layer: Option<usize>, b: &Brush, all: &[Vec2],
 /// Paints a byte raster whose cells are `cell` elmos wide. Returns the touched squares.
 pub fn paint_bytes(v: &mut [u8], w: usize, cell: f32, c: Vec2, b: &Brush, f: impl Fn(f32, u8) -> u8) -> Rows {
     let d = v.len() / w;
-    let (x0, z0, x1, z1) = cells(c, b.radius, cell, w, d);
+    let (x0, z0, x1, z1) = cells(c, b.reach(), cell, w, d);
     for z in z0..z1 {
         for x in x0..x1 {
-            let k = b.weight(((vec2(x as f32, z as f32) + 0.5) * cell).distance(c));
+            let k = b.weight((vec2(x as f32, z as f32) + 0.5) * cell - c);
             if k > 0.0 {
                 let o = &mut v[z * w + x];
                 *o = f(k, *o);

@@ -85,7 +85,7 @@ fn undo_restores_everything() {
     let mut d = map(3, Sym::None, 4, 4);
     let mut h = History::new(&d);
     let before = d.clone();
-    let b = terrain::Brush { radius: 300.0, strength: 1.0, falloff: 0.5, step: 20.0 };
+    let b = terrain::Brush { strength: 1.0, falloff: 0.5, step: 20.0, ..terrain::Brush::new(300.0) };
     terrain::brush_height(&mut d, terrain::Op::Raise, &b, &[vec2(900.0, 900.0)], 0, 0.0, 0.1);
     d.meta.spots.pop();
     d.types[5] = 2;
@@ -132,7 +132,7 @@ fn routes_respect_slopes() {
     }
     let (a, b) = (vec2(200.0, 1000.0), vec2(1800.0, 1000.0));
     assert!(check::route(&d, a, b, check::VEHICLE).is_none());
-    let b2 = terrain::Brush { radius: 200.0, strength: 1.0, falloff: 0.4, step: 20.0 };
+    let b2 = terrain::Brush { strength: 1.0, falloff: 0.4, step: 20.0, ..terrain::Brush::new(200.0) };
     terrain::ramp(&mut d, vec2(300.0, 1000.0), 60.0, vec2(1020.0, 1000.0), 300.0, &b2);
     terrain::ramp(&mut d, vec2(1030.0, 1000.0), 300.0, vec2(1750.0, 1000.0), 60.0, &b2);
     let (path, len) = check::route(&d, a, b, check::VEHICLE).unwrap();
@@ -182,4 +182,24 @@ fn detail_textures_keep_the_colors() {
         let mean = t.as_chunks::<4>().0.iter().map(|p| p[3] as f32).sum::<f32>() / 65536.0;
         assert!((mean - 127.5).abs() < 2.5, "layer {k}: {mean}");
     }
+}
+
+#[test]
+fn brush_shapes_follow_the_symmetry() {
+    use crate::sym::Xf;
+    use crate::terrain::{Brush, Form};
+    for form in Form::ALL {
+        let b = Brush { form, ratio: 0.5, turn: 30.0, seed: 9, ..Brush::new(300.0) };
+        // the outline is where the brush ends, and nothing lies beyond its reach
+        for d in b.outline(1.0) {
+            assert!(b.weight(d * 1.01) == 0.0 && b.weight(d * 0.9) > 0.0, "{form:?}");
+            assert!(d.length() <= b.reach() * 1.001, "{form:?}");
+        }
+        for side in [Xf::FlipX, Xf::FlipZ, Xf::Rot, Xf::Diag] {
+            let d = vec2(90.0, 60.0);
+            assert!((b.on(side).weight(side.turn(d)) - b.weight(d)).abs() < 1e-5, "{form:?}");
+        }
+    }
+    let of = |seed| Brush { form: Form::Jagged, seed, ..Brush::new(300.0) }.outline(1.0);
+    assert!(of(1) != of(2));
 }

@@ -426,6 +426,34 @@ pub fn choice(ui: &mut Ui, list: &[&str], on: usize) -> Option<usize> {
     hit
 }
 
+/// The shapes of the brush, drawn as they paint.
+pub fn brush_forms(ui: &mut Ui, b: &mut crate::terrain::Brush) -> bool {
+    use crate::terrain::{Brush, Form};
+    let names = [t("Circle"), t("Rectangle"), t("Ellipse"), t("Diamond"), t("Jagged"), t("Rounded jagged")];
+    let w = (ui.available_width() - 25.0) / 6.0;
+    let mut ch = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        for (f, name) in Form::ALL.into_iter().zip(names) {
+            let (rect, r) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+            let (fill, line, text) = colors(&r, b.form == f);
+            let p = ui.painter();
+            p.rect(rect.shrink(0.5), 4.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+            let ratio = match f { Form::Rectangle => 0.8, Form::Ellipse => 0.6, _ => 1.0 };
+            let shape = Brush { form: f, ratio, seed: 5, ..Brush::new(if f.random() { 12.5 } else { 10.0 }) }.outline(1.0);
+            p.add(Shape::closed_line(shape.iter().map(|d| rect.center() + vec2(d.x, d.y)).collect(), Stroke::new(1.4, text)));
+            r.widget_info(|| WidgetInfo::selected(Role::Button, true, b.form == f, name));
+            if r.on_hover_text(name).on_hover_cursor(CursorIcon::PointingHand).clicked() && b.form != f {
+                b.form = f;
+                ch = true;
+            }
+        }
+    });
+    ui.add_space(4.0);
+    ch
+}
+
+
 /// The six symmetry buttons.
 pub fn symmetry(ui: &mut Ui, sym: &mut crate::sym::Sym) -> bool {
     use crate::sym::Sym;
