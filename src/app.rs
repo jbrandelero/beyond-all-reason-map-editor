@@ -182,6 +182,8 @@ pub struct App {
     pub stamp_rot: f32,
     pub stamp_img: Option<terrain::StampImage>,
     pub layer: usize,
+    /// The preview image in the map settings, and its proportions.
+    pub shown: Option<(TextureHandle, f32)>,
     /// What the shine brush paints: 0 dull, 1 as it was, 2 wet.
     pub shine: f32,
     pub spot_value: f32,
@@ -281,6 +283,7 @@ impl App {
             stamp_img: None,
             layer: 0,
             shine: 1.7,
+            shown: None,
             spot_value: 2.0,
             per_side: 20,
             set_tab: 0,
@@ -480,7 +483,10 @@ impl App {
     }
 
     pub fn export(&mut self, p: PathBuf, ctx: &Context) {
-        let doc = self.doc.clone();
+        let mut doc = self.doc.clone();
+        if doc.assets.preview.is_none() {
+            doc.assets.preview = self.portrait(1024).map(Arc::new);
+        }
         let o = files::ExportOpts { detail: self.opts.detail, normal: self.opts.normal, specular: self.opts.specular, dnts: self.opts.dnts };
         self.dialog = Dialog::None;
         self.exported = Some(p.clone());
@@ -801,7 +807,7 @@ impl App {
             ..self.show.clone()
         };
         let moving = m.env.lava && show.water;
-        let f = Shot { mvp, eye: if self.top { Vec3::new(cam.target.x, cam.dist, cam.target.y) } else { cam.eye(ground) }, show, env: m.env.clone(), look: m.look.clone(), types: m.types.iter().map(|t| t.color).collect(), size, base: self.range.0.min(0.0) - 140.0, time: if moving { ctx.input(|i| i.time) as f32 } else { 3.0 }, liquid: self.doc.liquid_level(), maps: if m.origin.is_some() { [false; 3] } else { [self.opts.normal, self.opts.specular, self.opts.dnts] } };
+        let f = self.scene(mvp, if self.top { Vec3::new(cam.target.x, cam.dist, cam.target.y) } else { cam.eye(ground) }, show, if moving { ctx.input(|i| i.time) as f32 } else { 3.0 });
         if moving {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
@@ -813,6 +819,26 @@ impl App {
             self.cursor(&p, mvp, h);
             ctx.set_cursor_icon(CursorIcon::Crosshair);
         }
+    }
+
+    fn scene(&self, mvp: glam::Mat4, eye: Vec3, show: Show, time: f32) -> Shot {
+        let m = &self.doc.meta;
+        let maps = if m.origin.is_some() { [false; 3] } else { [self.opts.normal, self.opts.specular, self.opts.dnts] };
+        Shot { mvp, eye, show, env: m.env.clone(), look: m.look.clone(), types: m.types.iter().map(|t| t.color).collect(), size: self.doc.size(), base: self.range.0.min(0.0) - 140.0, time, liquid: self.doc.liquid_level(), maps }
+    }
+
+    /// The map from straight above, in its own proportions, with its features and water.
+    pub fn portrait(&self, longest: u32) -> Option<image::RgbImage> {
+        let size = self.doc.size();
+        let k = longest as f32 / size.max_element();
+        let (w, h) = ((size.x * k) as u32, (size.y * k) as u32);
+        let cam = Camera { target: size / 2.0, dist: size.y / 2.0 / 0.47, top: true, ..Camera::home(size, true) };
+        let show = Show { features: true, water: true, ..Default::default() };
+        let mut f = self.scene(cam.matrix(0.0, size.x / size.y), Vec3::new(size.x / 2.0, cam.dist, size.y / 2.0), show, 3.0);
+        (f.env.fog_start, f.env.fog_end) = (50.0, 60.0);
+        // twice the size, then halved, for smooth edges
+        let i = self.ren.lock().unwrap().shot(&self.gl, &f, w * 2, h * 2)?;
+        Some(image::imageops::resize(&i, w, h, image::imageops::FilterType::Triangle))
     }
 
     fn project(&self, mvp: &glam::Mat4, p: V2, lift: f32) -> Option<Pos2> {
@@ -1492,7 +1518,18 @@ impl App {
         }
     }
 
-    pub fn load_diffuse(&mut self, p: &Path) {
+    pub fn load_preview(&mut self, p: &Path) {
+        match files::open_image(p) {
+            // no list shows more than this
+            Ok(i) if i.width().max(i.height()) > 2048 => self.doc.assets.preview = Some(Arc::new(i.resize(2048, 2048, image::imageops::FilterType::Triangle).to_rgb8())),
+            Ok(i) => self.doc.assets.preview = Some(Arc::new(i.to_rgb8())),
+            Err(e) => return self.say(e, true),
+        }
+        self.shown = None;
+        self.touch(false);
+    }
+
+        pub fn load_diffuse(&mut self, p: &Path) {
         if let Some(i) = self.picture(p) {
             self.doc.assets.diffuse = Some(Arc::new(i.to_rgb8()));
             self.doc.assets.tiles = None;

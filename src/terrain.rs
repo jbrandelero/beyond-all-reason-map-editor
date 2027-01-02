@@ -467,7 +467,7 @@ pub fn populate(doc: &mut Doc, g: &GenParams) {
     let mut items = vec![];
     for (k, kind) in set.iter().enumerate() {
         let n = (size.x * size.y / if *kind == 0 { 9.0e4 } else { 5.0e5 }) as usize / sym.group().len();
-        let names = feature_names(*kind);
+        let names: Vec<String> = feature_names(*kind).into_iter().filter(|n| !n.starts_with(crate::flora::MARK)).collect();
         for _ in 0..n * 3 {
             let p = vec2(rng.f() * size.x, rng.f() * size.y);
             let clump = fbm(p.x / 520.0 + k as f32 * 31.0, p.y / 520.0, 3);
@@ -481,12 +481,12 @@ pub fn populate(doc: &mut Doc, g: &GenParams) {
     auto_grass(doc, 0.6);
 }
 
-/// Feature definitions that the game itself ships, so the map carries no models.
+/// Features that are always at hand: the game ships them, or [`crate::flora`] makes them.
 pub fn feature_names(set: usize) -> Vec<String> {
     match set {
         // the game maps its 16 tree names to four models, so four are listed
-        0 => (0..4).map(|i| format!("treetype{i}")).collect(),
-        1 => (1..=30).map(|i| format!("rocks30_def_{i:02}")).collect(),
+        0 => (0..4).map(|i| format!("treetype{i}")).chain(crate::flora::names(false)).collect(),
+        1 => (1..=30).map(|i| format!("rocks30_def_{i:02}")).chain(crate::flora::names(true)).collect(),
         _ => ["", "_violet", "_blue", "_green", "_lime", "_obsidian", "_quartz", "_orange", "_red", "_teal", "_team"].iter().flat_map(|c| (1..=3).map(move |i| format!("pilha_crystal{c}{i}"))).collect(),
     }
 }
@@ -494,7 +494,7 @@ pub fn feature_names(set: usize) -> Vec<String> {
 /// 0 tree, 1 rock, 2 crystal, 3 anything else.
 pub fn feature_kind(name: &str) -> usize {
     let n = name.to_lowercase();
-    if n.contains("tree") || n.contains("pine") || n.contains("palm") || n.contains("bush") || n.contains("fir") { 0 } else if n.contains("rock") || n.contains("stone") { 1 } else if n.contains("crystal") { 2 } else { 3 }
+    if ["tree", "pine", "palm", "bush", "fir", "birch", "leafy", "fern", "plant", "cycas", "ad0_", "oak", "banyan"].iter().any(|t| n.contains(t)) { 0 } else if n.contains("rock") || n.contains("stone") || n.contains("boulder") { 1 } else if n.contains("crystal") { 2 } else { 3 }
 }
 
 // ---------------------------------------------------------------- brushes

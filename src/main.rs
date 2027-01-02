@@ -7,6 +7,7 @@ mod check;
 mod dialogs;
 mod doc;
 mod files;
+mod flora;
 mod i18n;
 mod lua;
 mod models;

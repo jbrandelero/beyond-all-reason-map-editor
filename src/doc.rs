@@ -270,6 +270,8 @@ pub struct Doc {
 pub struct Assets {
     /// Finished map texture of any size, stretched over the map.
     pub diffuse: Option<Arc<RgbImage>>,
+    /// Picture that shows the map in lists and as its minimap, instead of the one made from it.
+    pub preview: Option<Arc<RgbImage>>,
     /// The compressed tiles that `diffuse` was read from, to write them back untouched.
     pub tiles: Option<Arc<Tiles>>,
     /// Tiling pictures that replace the built-in material of a layer.

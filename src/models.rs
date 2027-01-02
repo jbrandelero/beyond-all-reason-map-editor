@@ -537,11 +537,50 @@ fn defs(pack: &Pack) -> Vec<(String, String)> {
         }
         out.extend(list.iter().filter_map(|(k, v)| Some((k.to_lowercase(), obj(v)?))));
     }
+    out.extend(coded(pack).into_iter().map(|c| (c.0, c.1)));
+    out
+}
+
+/// Features whose definitions a script puts together in a loop: (name, model file, script).
+/// Scripts are not run; the models that they can only mean are recognised by their names.
+pub fn coded(pack: &Pack) -> Vec<(String, String, String)> {
+    let low: Vec<String> = pack.files.iter().map(|f| f.0.to_lowercase()).collect();
+    let mut out: Vec<(String, String, String)> = vec![];
+    for (k, _) in low.iter().enumerate().filter(|n| n.1.starts_with("features/") && n.1.ends_with(".lua")) {
+        let s = String::from_utf8_lossy(&pack.files[k].1).to_lowercase();
+        if !s.contains("for ") {
+            continue;
+        }
+        // every quoted text, with its line and whether something is joined to it
+        let quoted: Vec<(&str, &str, bool)> = s.lines().flat_map(|l| {
+            let parts: Vec<&str> = l.split(['"', '\'']).collect();
+            (1..parts.len().saturating_sub(1)).step_by(2).map(|i| (l, parts[i], parts[i + 1].trim_start().starts_with(".."))).collect::<Vec<_>>()
+        }).collect();
+        for file in low.iter().filter_map(|n| n.strip_prefix("objects3d/")).filter(|n| n.ends_with(".s3o")) {
+            let stem = file.rsplit('/').next().unwrap().trim_end_matches(".s3o");
+            let sets = |l: &str, k: &str| l.split_once('=').is_some_and(|l| l.0.trim_end().ends_with(k));
+            let name = if quoted.iter().any(|q| q.1 == stem && !q.2) {
+                Some(stem.to_string())
+            } else {
+                let end = |p: &str| stem.strip_prefix(p).filter(|r| !p.is_empty() && !r.is_empty() && r.chars().all(|c| c.is_ascii_digit() || c == '_')).map(str::to_string);
+                quoted.iter().filter(|q| q.2).find_map(|q| {
+                    let end = end(q.1)?;
+                    if sets(q.0, "object") { quoted.iter().find(|n| n.2 && sets(n.0, "name")).map(|n| format!("{}{end}", n.1)) } else { Some(stem.to_string()) }
+                })
+            };
+            if let Some(n) = name.filter(|n| !out.iter().any(|o| o.0 == *n)) {
+                out.push((n, file.to_string(), s.clone()));
+            }
+        }
+    }
     out
 }
 
 /// The model that a packed feature shows, for the preview.
 pub fn from_pack(pack: &Pack, name: &str) -> Option<Model> {
+    if let Some(m) = crate::flora::model(name) {
+        return Some(m);
+    }
     let find = |n: &str| {
         let n = n.to_lowercase();
         pack.files.iter().find(|f| f.0.to_lowercase() == n).map(|f| f.1.as_slice())
@@ -549,13 +588,38 @@ pub fn from_pack(pack: &Pack, name: &str) -> Option<Model> {
     let obj = defs(pack).into_iter().find(|d| d.0 == name.to_lowercase()).map(|d| d.1).unwrap_or_else(|| format!("{name}.s3o"));
     let obj = if obj.to_lowercase().ends_with(".s3o") { obj } else { format!("{obj}.s3o") };
     let s = read_s3o(find(&format!("objects3d/{obj}")).or_else(|| find(&obj))?).ok()?;
-    let tex = |n: &str| find(&format!("unittextures/{n}"));
-    Some(Model { skin: skin(tex(&s.tex[0]), tex(&s.tex[1])), mesh: s.mesh })
+    // some maps name another kind of picture than they carry
+    let tex = |n: &str| {
+        let n = n.replace('\\', "/").to_lowercase();
+        let file = n.rsplit('/').next().unwrap_or(&n).to_string();
+        let stem = file.rsplit_once('.').map_or(file.clone(), |f| f.0.to_string());
+        find(&format!("unittextures/{n}")).or_else(|| find(&n)).or_else(|| {
+            let same = |f: &&(String, Arc<Vec<u8>>)| f.0.to_lowercase().rsplit('/').next().and_then(|f| f.rsplit_once('.')).is_some_and(|f| f.0 == stem && f.1 != "lua" && f.1 != "s3o");
+            pack.files.iter().find(same).map(|f| f.1.as_slice())
+        })
+    };
+    let skin = skin(tex(&s.tex[0]), tex(&s.tex[1])).or_else(|| (crate::terrain::feature_kind(name) == 0).then(|| flat([0.33, 0.42, 0.22, 1.0])));
+    Some(Model { skin, mesh: s.mesh })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scripted_features_find_their_models() {
+        let mut p = Pack::default();
+        let mut add = |n: &str, d: &str| p.files.push((n.into(), Arc::new(d.as_bytes().to_vec())));
+        for n in ["fern1", "fern12", "birds/oak_a", "euro_birch_01_2", "other"] {
+            add(&format!("objects3d/{n}.s3o"), "");
+        }
+        add("features/ferns.lua", "local Base = {\n energy = 100,\n}\nfor i = 1, 12 do\n local name = \"cycas\" .. i\n def.object =  'fern' .. i .. \".s3o\"\nend\nreturn ferns");
+        add("features/oak.lua", "local l = {\n\"oak_a\",\n}\nfor i,name in ipairs(l) do\n l[name].object = \"birds/\" .. name .. \".s3o\"\nend");
+        add("features/birch.lua", "for i = 1, 4 do\n local name = \"euro_birch_0\" .. tostring(i) .. '_' .. tostring(j)\n def.object = name .. \".s3o\"\nend");
+        let got: Vec<_> = coded(&p).into_iter().map(|c| (c.0, c.1)).collect();
+        let want = [("cycas1", "fern1.s3o"), ("cycas12", "fern12.s3o"), ("oak_a", "birds/oak_a.s3o"), ("euro_birch_01_2", "euro_birch_01_2.s3o")];
+        assert_eq!(got, want.map(|w| (w.0.to_string(), w.1.to_string())));
+        assert_eq!(crate::reclaim::worths(&p, ["cycas1".to_string()].into_iter())["cycas1"], [0.0, 100.0]);
+    }
     #[test]
     fn old_textures_are_turned_once() {
         let mut m = read_obj(OBJ, Path::new(".")).unwrap();

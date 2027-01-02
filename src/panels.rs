@@ -121,6 +121,7 @@ impl App {
                 }
                 ui.separator();
                 if item(ui, "edit", t("Map settings…"), "") {
+                    self.shown = None;
                     self.dialog = Dialog::Settings;
                 }
                 if item(ui, "area", t("Resize map…"), "") {
@@ -199,6 +200,7 @@ impl App {
                     let s = self.doc.size();
                     let name = format!("{}{}   {} × {}   {} × {} elmos", crate::files::full_name(m), if self.unsaved { " •" } else { "" }, m.sx, m.sz, s.x, s.y);
                     if ui.add(Label::new(RichText::new(name).color(SOFT)).sense(Sense::click()).truncate()).on_hover_text(t("Map settings…")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        self.shown = None;
                         self.dialog = Dialog::Settings;
                     }
                 });
@@ -705,7 +707,7 @@ impl App {
         if let Some(t) = self.thumbs.get(&key) {
             return t.clone();
         }
-        let m = if packed { models::from_pack(&self.doc.assets.pack, name) } else { None }.unwrap_or_else(|| stand_in(name));
+        let m = if packed { models::from_pack(&self.doc.assets.pack, name) } else { crate::flora::model(name) }.unwrap_or_else(|| stand_in(name));
         let t = ctx.load_texture(&key, thumbnail(&m, 96), TextureOptions::LINEAR);
         self.thumbs.insert(key, t.clone());
         t

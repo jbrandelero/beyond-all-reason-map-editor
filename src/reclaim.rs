@@ -29,6 +29,9 @@ pub struct Field {
 
 /// Features that ship with the game.
 fn builtin(name: &str) -> Worth {
+    if let Some(w) = crate::flora::worth(name) {
+        return w;
+    }
     let end = |s: &str| s.chars().last().and_then(|c| c.to_digit(10)).unwrap_or(0);
     if let Some(n) = name.strip_prefix("treetype") {
         if n.parse::<u32>().is_ok_and(|n| n < 16) { [0.0, 250.0] } else { [0.0; 2] }
@@ -44,6 +47,14 @@ fn builtin(name: &str) -> Worth {
 /// What one of each feature on the map gives. Definitions inside the map come first.
 pub fn worths(pack: &Pack, names: impl Iterator<Item = String>) -> HashMap<String, Worth> {
     let mut own: HashMap<String, Worth> = HashMap::new();
+    for (n, _, d) in crate::models::coded(pack) {
+        // the script may change it later; its first value is the best guess
+        let amount = |k: &str| {
+            let line = d.lines().map(str::trim).find(|l| l.strip_prefix(k).is_some_and(|r| r.trim_start().starts_with('=')));
+            line.and_then(|l| l.split_once('=')?.1.trim().trim_end_matches(',').trim().parse::<f32>().ok()).filter(|n| n.is_finite()).unwrap_or(0.0).max(0.0)
+        };
+        own.insert(n, [amount("metal"), amount("energy")]);
+    }
     for (_, d) in pack.files.iter().filter(|f| { let n = f.0.to_lowercase(); n.starts_with("features/") && n.ends_with(".lua") }) {
         let t = parse(&String::from_utf8_lossy(d));
         let Val::Table(list) = &t else { continue };

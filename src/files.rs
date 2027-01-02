@@ -63,6 +63,9 @@ pub fn save_project(doc: &Doc, path: &Path) -> Res<()> {
         fast(&mut p, "grass.u8", &doc.grass)?;
         fast(&mut p, "gloss.u8", &doc.gloss)?;
         let a = &doc.assets;
+        if let Some(i) = &a.preview {
+            fast(&mut p, "preview.png", &png(&DynamicImage::ImageRgb8(i.as_ref().clone()))?)?;
+        }
         if let Some(t) = &a.tiles {
             fast(&mut p, "tiles.idx", bytemuck::cast_slice(&t.index))?;
             fast(&mut p, "tiles.bc1", &t.data)?;
@@ -108,6 +111,10 @@ pub fn load_project(path: &Path) -> Res<Doc> {
     fill(&mut r, "grass.u8", &mut d.grass)?;
     let names: Vec<String> = r.archive().files.iter().map(|f| f.name().to_string()).collect();
     let has = |n: &str| names.iter().any(|m| m == n);
+    if has("preview.png") {
+        let b = r.read_file("preview.png").map_err(e2s)?;
+        d.assets.preview = Some(Arc::new(image::load_from_memory(&b).map_err(e2s)?.to_rgb8()));
+    }
     if has("gloss.u8") {
         fill(&mut r, "gloss.u8", &mut d.gloss)?;
     }
@@ -379,7 +386,10 @@ pub fn export_sd7(doc: &Doc, path: &Path, o: &ExportOpts, progress: &(dyn Fn(f32
         let (tiles, index) = smf::write_smt(doc, &baker, &mut w, &|f| progress(f * 0.55)).map_err(e2s)?;
         w.flush().map_err(e2s)?;
         drop(w);
-        let minimap = baker.picture(1024, 1024, true);
+        let minimap = match &doc.assets.preview {
+            Some(p) => image::imageops::resize(p.as_ref(), 1024, 1024, image::imageops::FilterType::Triangle),
+            None => baker.picture(1024, 1024, true),
+        };
         progress(0.6);
         let (small, scaled): (Vec<&Feature>, Vec<&Feature>) = doc.meta.features.iter().partition(|f| (f.scale - 1.0).abs() < 0.02);
         let mut items: Vec<(String, Vec2, f32)> = small.iter().map(|f| (f.name.clone(), f.p, f.rot)).collect();
@@ -453,6 +463,12 @@ pub fn export_sd7(doc: &Doc, path: &Path, o: &ExportOpts, progress: &(dyn Fn(f32
                 if !p.1.iter().any(|o| o.eq_ignore_ascii_case(n)) {
                     p.bytes(n, d)?;
                 }
+            }
+            let mut used: Vec<&str> = doc.meta.features.iter().map(|f| f.name.as_str()).collect();
+            used.sort_unstable();
+            used.dedup();
+            for (n, d) in crate::flora::files(&used) {
+                p.bytes(&n, &d)?;
             }
             if !doc.meta.geos.is_empty() && !doc.assets.pack.files.iter().any(|f| f.0 == "features/geovent.lua") {
                 p.bytes("features/geovent.lua", GEOVENT.as_bytes())?;
@@ -727,10 +743,12 @@ fn import_sd7(path: &Path) -> Res<Doc> {
                 }
             }
         }
+    // trees of this editor are made anew for every map
+    got.retain(|g| !(carried(&g.0.to_lowercase()) && g.0.rsplit('/').next().is_some_and(|n| n.to_lowercase().starts_with(crate::flora::MARK))));
     got.retain(|g| !(g.0.eq_ignore_ascii_case("features/geovent.lua") && g.1.starts_with(OLD_GEOVENT)));
     let keep = |n: &str| {
         let l = n.to_lowercase();
-        carried(&l) && (!l.starts_with("maps/") || m.env.skybox.as_deref() == Some(n))
+        m.env.skybox.as_deref() == Some(n) || (carried(&l) && !l.starts_with("maps/"))
     };
     // the ground's own pictures, so that a copy looks like the map it came from
     let mut named = vec![];

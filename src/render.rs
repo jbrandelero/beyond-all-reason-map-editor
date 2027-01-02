@@ -593,6 +593,36 @@ impl Renderer {
         }
     }
 
+    /// Paints a frame into a picture instead of the window.
+    pub fn shot(&self, gl: &glow::Context, f: &Frame, w: u32, h: u32) -> Option<image::RgbImage> {
+        unsafe {
+            let fbo = gl.create_framebuffer().ok()?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            let parts = [(glow::RGBA8, glow::COLOR_ATTACHMENT0), (glow::DEPTH_COMPONENT24, glow::DEPTH_ATTACHMENT)].map(|(format, at)| {
+                let b = gl.create_renderbuffer().ok();
+                gl.bind_renderbuffer(glow::RENDERBUFFER, b);
+                gl.renderbuffer_storage(glow::RENDERBUFFER, format, w as i32, h as i32);
+                gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, at, glow::RENDERBUFFER, b);
+                b
+            });
+            let ok = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            if ok {
+                gl.disable(glow::SCISSOR_TEST);
+                gl.viewport(0, 0, w as i32, h as i32);
+                self.paint(gl, f);
+                gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+                gl.read_pixels(0, 0, w as i32, h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            parts.into_iter().flatten().for_each(|b| gl.delete_renderbuffer(b));
+            gl.delete_framebuffer(fbo);
+            // the first row read is the lowest one
+            let rgb = px.chunks_exact((w * 4) as usize).rev().flat_map(|r| r.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]])).collect();
+            ok.then(|| image::RgbImage::from_raw(w, h, rgb)).flatten()
+        }
+    }
+
     pub fn paint(&self, gl: &glow::Context, f: &Frame) {
         unsafe {
             gl.enable(glow::DEPTH_TEST);

@@ -5,6 +5,7 @@ use crate::check::{self, Level};
 use crate::doc::Doc;
 use crate::files;
 use crate::i18n::t;
+use crate::panels::pick_picture;
 use crate::terrain;
 use crate::widgets::*;
 use eframe::egui::*;
@@ -197,23 +198,77 @@ impl App {
 
     fn d_settings(&mut self, ctx: &Context) -> bool {
         let mut ch = false;
+        let size = self.doc.size();
+        if self.shown.is_none() {
+            let own = self.doc.assets.preview.clone();
+            if let Some(i) = own.or_else(|| self.portrait(512).map(Arc::new)) {
+                let c = ColorImage::from_rgb([i.width() as usize, i.height() as usize], i.as_raw());
+                self.shown = Some((ctx.load_texture("preview", c, TextureOptions::LINEAR), i.width() as f32 / i.height() as f32));
+            }
+        }
+        let (own, shown) = (self.doc.assets.preview.is_some(), self.shown.clone());
+        // 0 pick a picture, 1 back to the automatic one, 2 save it
+        let mut act = None;
         let ((done, _), close) = modal(ctx, "settings", t("Map settings"), 520.0, |ui| {
-            let m = &mut self.doc.meta;
-            let mut line = |ui: &mut Ui, l: &str, v: &mut String| {
-                ui.label(l);
-                ch |= ui.add(TextEdit::singleline(v).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8))).changed();
+            ScrollArea::vertical().max_height(ctx.content_rect().height() - 190.0).show(ui, |ui| {
+                let m = &mut self.doc.meta;
+                let mut line = |ui: &mut Ui, l: &str, v: &mut String| {
+                    ui.label(l);
+                    ch |= ui.add(TextEdit::singleline(v).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8))).changed();
+                    ui.add_space(4.0);
+                };
+                line(ui, t("Name"), &mut m.name);
+                line(ui, t("Version"), &mut m.version);
+                line(ui, t("Author"), &mut m.author);
+                ui.label(t("Description"));
+                ch |= ui.add(TextEdit::multiline(&mut m.description).desired_rows(3).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8))).changed();
                 ui.add_space(4.0);
-            };
-            line(ui, t("Name"), &mut m.name);
-            line(ui, t("Version"), &mut m.version);
-            line(ui, t("Author"), &mut m.author);
-            ui.label(t("Description"));
-            ch |= ui.add(TextEdit::multiline(&mut m.description).desired_rows(3).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8))).changed();
-            ui.add_space(4.0);
-            note(ui, &format!("{} {}.sd7", t("File name:"), files::base_name(m)));
-            note(ui, t("Raise the version for every release. Players who have the old file cannot join a changed map with the same name."));
+                note(ui, &format!("{} {}.sd7", t("File name:"), files::base_name(m)));
+                note(ui, t("Raise the version for every release. Players who have the old file cannot join a changed map with the same name."));
+                head(ui, t("Preview image"));
+                ui.horizontal(|ui| {
+                    if let Some((tex, r)) = &shown {
+                        ui.add(Image::new((tex.id(), vec2(190.0 * r.min(1.0), 190.0 / r.max(1.0)))).corner_radius(4.0));
+                    }
+                    ui.vertical(|ui| {
+                        note(ui, if own { t("Your own picture.") } else { t("Made from the map, as seen from above.") });
+                        for (k, i, l) in [(0, "open", t("Picture…")), (1, "undo", t("Make it from the map")), (2, "save", t("Save as .png…"))] {
+                            if (k != 1 || own) && wide(ui, i, l).clicked() {
+                                act = Some(k);
+                            }
+                        }
+                        if shown.as_ref().is_some_and(|s| (s.1 / (size.x / size.y) - 1.0).abs() > 0.03) {
+                            ui.colored_label(WARN, t("BAR asks for a picture with the proportions of the map."));
+                        }
+                    });
+                });
+                note(ui, t("It becomes the minimap in the .sd7. The list of maps in the lobby shows the picture that is sent to BAR together with the map, so save it for that."));
+            });
             buttons(ui, ("check", t("Done")), None)
         });
+        match act {
+            Some(0) => {
+                if let Some(p) = pick_picture() {
+                    self.load_preview(&p);
+                }
+            }
+            Some(1) => {
+                self.doc.assets.preview = None;
+                self.shown = None;
+                ch = true;
+            }
+            Some(2) => {
+                let i = self.doc.assets.preview.as_deref().cloned().or_else(|| self.portrait(2048));
+                let name = format!("{}.png", files::base_name(&self.doc.meta));
+                if let (Some(i), Some(p)) = (i, FileDialog::new().add_filter("PNG", &["png"]).set_file_name(name).save_file()) {
+                    match i.save(p.with_extension("png")) {
+                        Ok(()) => self.say(format!("{} {}", t("Saved"), p.display()), false),
+                        Err(e) => self.say(e.to_string(), true),
+                    }
+                }
+            }
+            _ => {}
+        }
         if ch {
             self.set.author = self.doc.meta.author.clone();
             self.touch(false);

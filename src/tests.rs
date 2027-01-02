@@ -222,6 +222,10 @@ fn copies_keep_the_look_of_the_map() {
     // something that this editor does not know about
     let o = a.meta.origin.as_mut().unwrap();
     o.info = o.info.replacen('{', "{ custom = { own = 7 }, splats = { texScales = { 0.5, 0.25, 0.125, 0.0625 } },", 1);
+    // a sky whose name does not say so
+    let sky = tmp("desert.dds");
+    std::fs::write(&sky, b"DDS a sky").unwrap();
+    a.meta.env.skybox = Some(sky.display().to_string());
     a.meta.env.fog_start = 0.123;
     a.meta.name = "Another Name".into();
 
@@ -232,6 +236,8 @@ fn copies_keep_the_look_of_the_map() {
     assert_eq!(info.get("custom").get("own").num(), Some(7.0));
     assert_eq!(info.get("atmosphere").get("fogstart").num(), Some(0.123));
     assert_eq!(info.get("name").str(), Some("Another Name 1.0"));
+    let sky = b.meta.env.skybox.clone().unwrap();
+    assert!(b.assets.pack.files.iter().any(|f| f.0 == sky && **f.1 == *b"DDS a sky"));
     for (n, d) in &pictures {
         assert!(b.assets.pack.files.iter().any(|f| f.0 == *n && f.1 == *d), "{n} changed");
     }
