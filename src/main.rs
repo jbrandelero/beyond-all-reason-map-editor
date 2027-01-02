@@ -15,6 +15,7 @@ mod noise;
 mod panels;
 mod reclaim;
 mod render;
+mod scale;
 mod smf;
 mod sym;
 mod terrain;

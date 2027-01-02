@@ -269,7 +269,7 @@ impl App {
             mode: Mode::Terrain,
             tool: [0; 10],
             brush: Brush::new(320.0),
-            show: Show { path: false, types: false, grass: false, contour: false, grid: false, water: true, features: true, reclaim: false, metal: true, starts: true },
+            show: Show { path: false, types: false, grass: false, contour: false, grid: false, water: true, features: true, scale: true, reclaim: false, metal: true, starts: true },
             cams: [Camera::home(size, false), Camera::home(size, true)],
             top: false,
             drag: Default::default(),
@@ -954,6 +954,19 @@ impl App {
                 p.add(Shape::convex_polygon(vec![c - vec2(0.0, r), c + vec2(r, 0.0), c + vec2(0.0, r), c - vec2(r, 0.0)], VENT, Stroke::new(if on { 3.0 } else { 1.2 }, if on { Color32::WHITE } else { Color32::from_rgb(43, 14, 8) })));
             }
         }
+        if self.show.scale && dist < 7000.0 {
+            for f in m.features.iter().filter(|f| crate::scale::is(&f.name)) {
+                let top = crate::scale::size(&f.name).map_or(0.0, |s| s[1]);
+                let Some(c) = self.project(&mvp, f.p, top).filter(|c| self.view.contains(*c)) else { continue };
+                if !self.hidden(f.p, top) {
+                    let c = c - vec2(0.0, 6.0);
+                    let g = p.layout_no_wrap(crate::panels::scale_title(&f.name).into(), bold(12.5), Color32::WHITE);
+                    let r = Align2::CENTER_BOTTOM.anchor_size(c, g.size());
+                    p.rect_filled(r.expand2(vec2(5.0, 1.0)), 3.0, Color32::from_black_alpha(150));
+                    p.galley(r.min, g, Color32::WHITE);
+                }
+            }
+        }
         if self.show.starts {
             for b in m.boxes.iter().filter(|b| b.teams == self.box_set) {
                 self.area(p, &mvp, &b.ring(), true, TEAMS[b.ally % 8]);
@@ -1161,6 +1174,8 @@ impl App {
             }
             (Mode::Features, 0) => {
                 if let Some(f) = self.random_feature(p) {
+                    // stand-ins are no part of the map, so the other sides do without
+                    let group = if crate::scale::is(&f.name) { &group[..1] } else { group };
                     for x in group {
                         self.doc.meta.features.push(Feature { p: x.apply(f.p, size), rot: x.heading(f.rot), ..f.clone() });
                     }
@@ -1200,6 +1215,9 @@ impl App {
         let mut names: Vec<&String> = self.chosen.iter().collect();
         names.sort();
         let name = names.get((self.rng.f() * names.len() as f32) as usize)?.to_string();
+        if crate::scale::is(&name) {
+            return Some(Feature { name, p: p.round(), rot: self.heading.to_radians(), scale: 1.0 });
+        }
         let scale = ((self.size_mid * (1.0 + self.rng.range(-1.0, 1.0) * self.size_var)).max(0.1) * 100.0).round() / 100.0;
         let rot = if self.spin { self.rng.range(0.0, std::f32::consts::TAU) } else { self.heading.to_radians() };
         Some(Feature { name, p: p.round(), rot, scale })

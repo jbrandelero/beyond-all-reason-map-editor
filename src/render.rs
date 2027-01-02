@@ -242,6 +242,8 @@ pub struct Show {
     pub grid: bool,
     pub water: bool,
     pub features: bool,
+    /// Units and buildings placed to judge sizes.
+    pub scale: bool,
     pub reclaim: bool,
     pub metal: bool,
     pub starts: bool,
@@ -704,7 +706,7 @@ impl Renderer {
                 }
             }
             // features
-            if f.show.features {
+            if f.show.features || f.show.scale {
                 let p = self.model;
                 gl.use_program(Some(p));
                 mvp(p);
@@ -713,7 +715,7 @@ impl Renderer {
                 u3(p, "u_ambient", e.ambient.into());
                 gl.active_texture(glow::TEXTURE0);
                 gl.uniform_1_i32(gl.get_uniform_location(p, "u_skin").as_ref(), 0);
-                for k in self.kinds.values().filter(|k| k.n > 0) {
+                for (_, k) in self.kinds.iter().filter(|(n, k)| k.n > 0 && if crate::scale::is(n) { f.show.scale } else { f.show.features }) {
                     gl.bind_texture(glow::TEXTURE_2D, Some(k.skin));
                     gl.bind_vertex_array(Some(k.gpu.vao));
                     gl.draw_elements_instanced(glow::TRIANGLES, k.gpu.count, glow::UNSIGNED_INT, 0, k.n);

@@ -26,7 +26,10 @@ fn archive_round_trip() {
     d.meta.spots[0].value = 3.0;
     d.meta.author = "Ana \"A\"".into();
     let p = tmp("a.sd7");
-    let names = files::export_sd7(&d, &p, &files::ExportOpts { detail: 256, ..Default::default() }, &|_| ()).unwrap();
+    // a stand-in for scale stays behind
+    let mut with = d.clone();
+    with.meta.features.push(Feature { name: crate::scale::names()[0].clone(), p: vec2(900.0, 900.0), rot: 0.0, scale: 1.0 });
+    let names = files::export_sd7(&with, &p, &files::ExportOpts { detail: 256, ..Default::default() }, &|_| ()).unwrap();
     assert!(names.contains(&"mapinfo.lua".to_string()) && names.contains(&"maps/test_map_1.0.smt".to_string()));
     let b = files::open(&p).unwrap();
     assert_eq!((b.meta.sx, b.meta.sz), (4, 6));

@@ -52,12 +52,12 @@ The editor shows these steps after each export, and under **Help → Publish you
 
 | | |
 |---|---|
-| **Terrain** | Raise, lower, smooth, flatten, ramp, noise, terrace, erode, and stamps, including your own grey images |
+| **Terrain** | Raise, lower, smooth, flatten, ramp, noise, terrace, erode, and stamps, including your own grey images. Six brush shapes, two of them drawn anew after every use |
 | **Generate** | Valleys, islands, canyons, plateaus, craters or flat ground, with rain erosion. Passages are opened until every base is connected |
-| **Texture** | Four layers that follow slope and height, plus hand painting. Your own colors, tiling pictures, or a finished texture |
-| **Metal** | Spots and geo vents, with the income of each one. Place by hand or spread them evenly |
-| **Features** | Trees, rocks and crystals that ship with the game. Import your own `.glb`, `.gltf`, `.obj` or `.s3o` models, or reuse the ones in another map. See how much metal and energy each group gives when reclaimed, in the same fields the game draws |
-| **Starts** | Positions and start boxes for up to 16 teams |
+| **Texture** | Four layers that follow slope and height, plus hand painting. Your own colors, tiling pictures, or a finished texture. Paint how much the ground shines |
+| **Metal** | Spots and geo vents, with the income of each one. Exposed metal is painted under every spot. Place by hand or spread them evenly |
+| **Features** | Trees, rocks and crystals that ship with the game, plus broadleaf trees, birches, palms, ferns, alien plants and boulders made for the editor. Import your own `.glb`, `.gltf`, `.obj` or `.s3o` models, or reuse the ones in another map. See how much metal and energy each group gives when reclaimed, in the same fields the game draws. Put units and buildings on the map to judge its scale |
+| **Starts** | Positions and start boxes for up to 16 teams. Boxes can be polygons, and each number of teams can have its own |
 | **Types and grass** | Movement speed by ground type, and grass density |
 | **Environment** | Sun, fog, wind, tide, water, lava and skybox, with six presets |
 | **Pathing** | Where vehicles, bots and all-terrain units can go, and the shortest route between two points |
@@ -103,8 +103,9 @@ You can also drop any of these onto the window. An exported map contains the `.s
 ## Good to know
 
 - Exported maps were loaded in the Spring 106 engine, the ancestor of BAR's Recoil, and read back with BAR's own map converter. Play your map in BAR before you publish it.
-- Opening an `.sd7` keeps its terrain, texture, metal, features, models, starts and main settings. Scripts and extra files of the original map are not carried over.
-- BAR's lobby takes start boxes from its own map database. The boxes you draw travel in the map as a reference for that entry.
+- Opening an `.sd7` keeps its terrain, metal, features, models, starts and settings. A copy has the same ground texture, normal and specular maps as the original wherever you did not paint. Scripts, such as weather effects, are not carried over.
+- BAR's lobby takes start boxes from its own map database. The boxes you draw travel in the map as a reference for that entry. Maps that are in the database open with their boxes.
+- The preview image in **Map settings** becomes the minimap. The lobby shows the picture that is sent to BAR together with the map, so save it from there.
 - The trees, rocks and crystals of the game appear as simple shapes in the editor. Imported models show their real look.
 - Before you submit a map, read the [BAR map checklist](https://www.beyondallreason.info/guide/map-checklist).
 - **AI players:** BARbarian needs nothing special from a map. It uses the metal spots the game finds, which are the ones you place, and starts inside its team's start box. Nothing in its code avoids lava, so it may walk into it.
@@ -139,7 +140,7 @@ Every push is tested and built for Windows, Linux and macOS. To publish a releas
 
 ## License
 
-[GPL v2](LICENSE) or any later version. The fonts Barlow and B612 Mono are under the SIL Open Font License.
+[GPL v2](LICENSE) or any later version. The fonts Barlow and B612 Mono are under the SIL Open Font License. The start boxes of BAR's maps come from [maps-metadata](https://github.com/beyond-all-reason/maps-metadata), under the Apache License 2.0.
 
 This is an independent project and is not affiliated with the Beyond All Reason team. The map format follows the [Recoil engine](https://github.com/beyond-all-reason/RecoilEngine) source, and the workflow follows the [BAR mapmaking guide](https://www.beyondallreason.info/guide/mapmaking-resources).
 

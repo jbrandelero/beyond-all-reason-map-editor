@@ -391,7 +391,7 @@ pub fn export_sd7(doc: &Doc, path: &Path, o: &ExportOpts, progress: &(dyn Fn(f32
             None => baker.picture(1024, 1024, true),
         };
         progress(0.6);
-        let (small, scaled): (Vec<&Feature>, Vec<&Feature>) = doc.meta.features.iter().partition(|f| (f.scale - 1.0).abs() < 0.02);
+        let (small, scaled): (Vec<&Feature>, Vec<&Feature>) = doc.meta.features.iter().filter(|f| !crate::scale::is(&f.name)).partition(|f| (f.scale - 1.0).abs() < 0.02);
         let mut items: Vec<(String, Vec2, f32)> = small.iter().map(|f| (f.name.clone(), f.p, f.rot)).collect();
         items.extend(doc.meta.geos.iter().map(|p| ("geovent".to_string(), *p, 0.0)));
         let (smf_bytes, range) = smf::write_smf(doc, &format!("{base}.smt"), tiles, &index, &minimap, &items);
@@ -437,7 +437,7 @@ pub fn export_sd7(doc: &Doc, path: &Path, o: &ExportOpts, progress: &(dyn Fn(f32
             if !own && gloss_changed(doc) {
                 let was = lua::parse(&doc.meta.origin.as_ref().unwrap().info);
                 let was = was.get("resources").get("speculartex").str().and_then(|n| ground(doc, n));
-                let old = was.and_then(|b| crate::models::texture(b)).map(|i| i.to_rgba8());
+                let old = was.and_then(crate::models::texture).map(|i| i.to_rgba8());
                 let (w, h) = fit(o.detail / 2);
                 p.bytes(&format!("maps/{base}_gloss.dds"), &smf::dds(baker.specular_map(w, h, old.as_ref()), w, h))?;
             }

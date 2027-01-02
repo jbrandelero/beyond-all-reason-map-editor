@@ -52,12 +52,12 @@ O editor mostra esses passos depois de cada exportação e em **Help → Publish
 
 | | |
 |---|---|
-| **Terreno** | Elevar, rebaixar, suavizar, nivelar, rampa, ruído, terraços, erosão e carimbos, inclusive com suas imagens em tons de cinza |
+| **Terreno** | Elevar, rebaixar, suavizar, nivelar, rampa, ruído, terraços, erosão e carimbos, inclusive com suas imagens em tons de cinza. Seis formas de pincel, duas delas redesenhadas a cada uso |
 | **Gerar** | Vales, ilhas, cânions, platôs, crateras ou terreno plano, com erosão de chuva. O gerador abre passagens até ligar todas as bases |
-| **Textura** | Quatro camadas que seguem a inclinação e a altura, mais pintura à mão. Use suas cores, imagens repetidas ou uma textura pronta |
-| **Metal** | Jazidas e gêiseres, com o rendimento de cada uma. Coloque à mão ou distribua por igual |
-| **Objetos** | Árvores, rochas e cristais que já vêm no jogo. Importe seus modelos `.glb`, `.gltf`, `.obj` ou `.s3o`, ou aproveite os de outro mapa. Veja quanto metal e energia cada grupo rende ao ser reciclado, nas mesmas áreas que o jogo desenha |
-| **Partida** | Posições e áreas iniciais para até 16 equipes |
+| **Textura** | Quatro camadas que seguem a inclinação e a altura, mais pintura à mão. Use suas cores, imagens repetidas ou uma textura pronta. Pinte o quanto o chão brilha |
+| **Metal** | Jazidas e gêiseres, com o rendimento de cada uma. O metal exposto é pintado sob cada jazida. Coloque à mão ou distribua por igual |
+| **Objetos** | Árvores, rochas e cristais que já vêm no jogo, mais árvores folhosas, bétulas, palmeiras, samambaias, plantas alienígenas e pedregulhos feitos para o editor. Importe seus modelos `.glb`, `.gltf`, `.obj` ou `.s3o`, ou aproveite os de outro mapa. Veja quanto metal e energia cada grupo rende ao ser reciclado, nas mesmas áreas que o jogo desenha. Coloque unidades e construções para avaliar a escala do mapa |
+| **Partida** | Posições e áreas iniciais para até 16 equipes. As áreas podem ser polígonos, e cada número de equipes pode ter as suas |
 | **Tipos e grama** | Velocidade por tipo de terreno e densidade da grama |
 | **Ambiente** | Sol, névoa, vento, maré, água, lava e céu, com seis predefinições |
 | **Rotas** | Onde passam veículos, bots e unidades all-terrain, e o caminho mais curto entre dois pontos |
@@ -103,8 +103,9 @@ Você também pode arrastar qualquer um deles para a janela. O mapa exportado co
 ## Bom saber
 
 - Os mapas exportados foram carregados no motor Spring 106, antecessor do Recoil que o BAR usa, e lidos pelo conversor de mapas do próprio BAR. Jogue o seu mapa no BAR antes de publicar.
-- Abrir um `.sd7` preserva terreno, textura, metal, objetos, modelos, posições iniciais e as principais configurações. Scripts e arquivos extras do mapa original não são mantidos.
-- O lobby do BAR tira as áreas iniciais do próprio banco de mapas. As áreas que você desenha vão no mapa como referência para esse cadastro.
+- Abrir um `.sd7` preserva terreno, metal, objetos, modelos, posições iniciais e configurações. Uma cópia tem a mesma textura do chão e os mesmos mapas de relevo e de brilho do original onde você não pintou. Scripts, como efeitos de clima, não são mantidos.
+- O lobby do BAR tira as áreas iniciais do próprio banco de mapas. As áreas que você desenha vão no mapa como referência para esse cadastro. Os mapas que estão no banco abrem com as áreas deles.
+- A imagem de prévia, nas **configurações do mapa**, vira o minimapa. O lobby mostra a imagem enviada ao BAR junto com o mapa, então salve-a por ali.
 - As árvores, rochas e cristais do jogo aparecem como formas simples no editor. Os modelos importados aparecem como são.
 - Antes de enviar um mapa, leia a [lista de verificação do BAR](https://www.beyondallreason.info/guide/map-checklist).
 - **Jogadores de IA:** a BARbarian não precisa de nada especial no mapa. Ela usa os pontos de metal que o jogo encontra, que são os que você coloca, e começa dentro da área de início do time dela. Nada no código dela evita lava, então ela pode entrar nela.
@@ -139,7 +140,7 @@ Todo push é testado e compilado para Windows, Linux e macOS. Para publicar uma 
 
 ## Licença
 
-[GPL v2](LICENSE) ou qualquer versão posterior. As fontes Barlow e B612 Mono usam a SIL Open Font License.
+[GPL v2](LICENSE) ou qualquer versão posterior. As fontes Barlow e B612 Mono usam a SIL Open Font License. As áreas iniciais dos mapas do BAR vêm do [maps-metadata](https://github.com/beyond-all-reason/maps-metadata), sob a Apache License 2.0.
 
 Este é um projeto independente, sem vínculo com a equipe do Beyond All Reason. O formato dos mapas segue o código do [motor Recoil](https://github.com/beyond-all-reason/RecoilEngine), e o fluxo de trabalho segue o [guia de mapas do BAR](https://www.beyondallreason.info/guide/mapmaking-resources).
 

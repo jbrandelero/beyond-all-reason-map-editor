@@ -578,7 +578,7 @@ pub fn coded(pack: &Pack) -> Vec<(String, String, String)> {
 
 /// The model that a packed feature shows, for the preview.
 pub fn from_pack(pack: &Pack, name: &str) -> Option<Model> {
-    if let Some(m) = crate::flora::model(name) {
+    if let Some(m) = crate::flora::model(name).or_else(|| crate::scale::model(name)) {
         return Some(m);
     }
     let find = |n: &str| {

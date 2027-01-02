@@ -335,6 +335,7 @@ impl App {
         check(ui, t("Water and lava"), &mut self.show.water);
         check(ui, t("Metal and vents"), &mut self.show.metal);
         check(ui, t("Features"), &mut self.show.features);
+        check(ui, t("Units for scale"), &mut self.show.scale);
         check(ui, t("Reclaim fields"), &mut self.show.reclaim);
         check(ui, t("Start positions"), &mut self.show.starts);
         check(ui, t("Who can pass"), &mut self.show.path);
@@ -707,7 +708,7 @@ impl App {
         if let Some(t) = self.thumbs.get(&key) {
             return t.clone();
         }
-        let m = if packed { models::from_pack(&self.doc.assets.pack, name) } else { crate::flora::model(name) }.unwrap_or_else(|| stand_in(name));
+        let m = if packed { models::from_pack(&self.doc.assets.pack, name) } else { crate::flora::model(name).or_else(|| crate::scale::model(name)) }.unwrap_or_else(|| stand_in(name));
         let t = ctx.load_texture(&key, thumbnail(&m, 96), TextureOptions::LINEAR);
         self.thumbs.insert(key, t.clone());
         t
@@ -723,7 +724,22 @@ impl App {
         if let Some(i) = choice(ui, &[t("Crystals"), t("Custom")], self.set_tab.wrapping_sub(2)) {
             self.set_tab = i + 2;
         }
-        let names = if self.set_tab < 3 { feature_names(self.set_tab) } else { self.doc.assets.pack.names.clone() };
+        if choice(ui, &[t("Units for scale")], self.set_tab.wrapping_sub(4)).is_some() {
+            self.set_tab = 4;
+        }
+        let units = self.set_tab == 4;
+        // one brush should not mix trees and stand-ins
+        self.chosen.retain(|n| crate::scale::is(n) == units);
+        let names = match self.set_tab { 4 => crate::scale::names(), 3 => self.doc.assets.pack.names.clone(), k => feature_names(k) };
+        if units {
+            if self.chosen.is_empty() {
+                self.chosen.insert(names[0].clone());
+            }
+            if tool == 1 {
+                self.tool[4] = 0;
+            }
+            note(ui, t("Put units and buildings on the map to see how big things are. They have the sizes of the game, are saved in the project and are not exported."));
+        }
         if self.set_tab == 3 {
             if wide(ui, "import", t("Import model…")).on_hover_text(".glb .gltf .obj .s3o").clicked()
                 && let Some(p) = FileDialog::new().add_filter("3D model", &["glb", "gltf", "obj", "s3o"]).pick_file() {
@@ -759,14 +775,22 @@ impl App {
                             icon(p, rect.right_top() + vec2(-9.0, 9.0), 12.0, "check", ACCENT);
                         }
                         r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, n));
-                        if r.on_hover_text(n).on_hover_cursor(CursorIcon::PointingHand).clicked() && !self.chosen.remove(n) {
+                        let r = match crate::scale::size(n) {
+                            Some([x, y, z]) => r.on_hover_text(format!("{}\n{x} × {z} × {y} elmos", scale_title(n))),
+                            None => r.on_hover_text(n),
+                        };
+                        let picked = r.on_hover_cursor(CursorIcon::PointingHand).clicked();
+                        if picked && units {
+                            self.chosen.clear();
+                        }
+                        if picked && !self.chosen.remove(n) {
                             self.chosen.insert(n.clone());
                         }
                     }
                 });
             }
         });
-        ui.horizontal(|ui| {
+        if !units { ui.horizontal(|ui| {
             note(ui, &format!("{}: {}", t("Selected"), self.chosen.len()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button(t("None")).clicked() {
@@ -776,8 +800,11 @@ impl App {
                     self.chosen.extend(names.iter().cloned());
                 }
             });
-        });
+        }); }
         match tool {
+            0 | 1 if units => {
+                slider(ui, t("Direction"), &mut self.heading, 0.0..=359.0, "°");
+            }
             0 | 1 => {
                 if tool == 1 {
                     head(ui, t("Scatter"));
@@ -816,7 +843,7 @@ impl App {
                         for (j, x) in self.twins(Item::Feature(i)) {
                             if let Item::Feature(j) = j {
                                 self.doc.meta.features[j].rot = x.heading(a.to_radians());
-                                self.doc.meta.features[j].scale = s;
+                                self.doc.meta.features[j].scale = if crate::scale::is(&f.name) { 1.0 } else { s };
                             }
                         }
                         self.stale_items = true;
@@ -832,7 +859,7 @@ impl App {
         head(ui, t("On the map"));
         let mut n = [0; 4];
         let mut by = std::collections::BTreeMap::<&str, usize>::new();
-        for f in &self.doc.meta.features {
+        for f in self.doc.meta.features.iter().filter(|f| !crate::scale::is(&f.name)) {
             n[terrain::feature_kind(&f.name)] += 1;
             *by.entry(&f.name).or_default() += 1;
         }
@@ -1158,6 +1185,20 @@ fn count(ui: &mut Ui, c: Color32, l: &str, n: usize) {
 }
 
 /// How big a picture is next to the others of its set.
+pub fn scale_title(name: &str) -> &'static str {
+    match name.rsplit(':').next().unwrap_or("") {
+        "commander" => t("Commander"),
+        "tank" => t("T2 tank"),
+        "titan" => t("T3 bot"),
+        "mex" => t("Metal extractor"),
+        "wind" => t("Wind turbine"),
+        "fusion" => t("Fusion reactor"),
+        "lab1" => t("T1 lab"),
+        "lab2" => t("T2 lab"),
+        _ => t("T3 lab"),
+    }
+}
+
 fn size_hint(name: &str) -> f32 {
     let n: f32 = name.trim_start_matches(|c: char| !c.is_ascii_digit()).rsplit('_').next().and_then(|s| s.parse().ok()).unwrap_or(1.0);
     match terrain::feature_kind(name) {

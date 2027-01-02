@@ -411,7 +411,7 @@ pub fn populate(doc: &mut Doc, g: &GenParams) {
     let m = &mut doc.meta;
     m.spots.clear();
     m.geos.clear();
-    m.features.clear();
+    m.features.retain(|f| crate::scale::is(&f.name));
     m.starts.clear();
     m.boxes.clear();
     let wet = if doc.has_liquid() { doc.liquid_level() + 12.0 } else { f32::MIN };
@@ -477,7 +477,8 @@ pub fn populate(doc: &mut Doc, g: &GenParams) {
             }
         }
     }
-    doc.meta.features = items.iter().flat_map(|f| sym.group().iter().map(|x| Feature { p: x.apply(f.p, size), rot: x.heading(f.rot), ..f.clone() })).collect();
+    let placed: Vec<Feature> = items.iter().flat_map(|f| sym.group().iter().map(|x| Feature { p: x.apply(f.p, size), rot: x.heading(f.rot), ..f.clone() })).collect();
+    doc.meta.features.extend(placed);
     auto_grass(doc, 0.6);
 }
 
